@@ -185,7 +185,7 @@ fun HomeScreen(store: Store, toast: (String) -> Unit) {
             detectedTitle = "Analysing photo…"; detected = emptyList()
             scope.launch {
                 try {
-                    val items = Net.analyzePhoto(photoFile, store.s.gemKey, store.s.gemModel)
+                    val items = Net.analyzePhoto(photoFile, store.s.aiBase, store.s.aiKey, store.s.aiModel)
                     if (items.isEmpty()) { toast("Nothing detected — try again or type it"); detectedTitle = "" }
                     else { detectedTitle = "Detected in photo"; detected = items }
                 } catch (e: Exception) {
@@ -197,11 +197,11 @@ fun HomeScreen(store: Store, toast: (String) -> Unit) {
 
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        if (store.s.gemKey.isBlank()) { toast("Add your Gemini key under Goals first"); return@rememberLauncherForActivityResult }
+        if (store.s.aiKey.isBlank()) { toast("Set your AI model under Goals first"); return@rememberLauncherForActivityResult }
         detectedTitle = "Analysing image…"; detected = emptyList()
         scope.launch {
             try {
-                val items = Net.analyzeImageUri(ctx, uri, store.s.gemKey, store.s.gemModel)
+                val items = Net.analyzeImageUri(ctx, uri, store.s.aiBase, store.s.aiKey, store.s.aiModel)
                 if (items.isEmpty()) { toast("Nothing detected — try another image or type it"); detectedTitle = "" }
                 else { detectedTitle = "Detected in image"; detected = items }
             } catch (e: Exception) {
@@ -273,7 +273,7 @@ fun HomeScreen(store: Store, toast: (String) -> Unit) {
                     try { voice.launch(i) } catch (e: Exception) { toast("Voice not available — type instead") }
                 }
                 OutlineButton("📷 Photo", Modifier.weight(1f)) {
-                    if (store.s.gemKey.isBlank()) { toast("Add your Gemini key under Goals first"); }
+                    if (store.s.aiKey.isBlank()) { toast("Set your AI model under Goals first") }
                     else { pendingMode = "photo"; try { takePicture.launch(photoUri) } catch (e: Exception) { toast("Camera unavailable") } }
                 }
                 OutlineButton("▦ Barcode", Modifier.weight(1f)) {
@@ -282,7 +282,7 @@ fun HomeScreen(store: Store, toast: (String) -> Unit) {
             }
             Spacer(Modifier.height(8.dp))
             OutlineButton("🖼️  Upload image from gallery", Modifier.fillMaxWidth()) {
-                if (store.s.gemKey.isBlank()) toast("Add your Gemini key under Goals first")
+                if (store.s.aiKey.isBlank()) toast("Set your AI model under Goals first")
                 else pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             }
             Spacer(Modifier.height(10.dp))
@@ -518,8 +518,9 @@ fun GoalsScreen(store: Store, toast: (String) -> Unit) {
     var c by remember { mutableStateOf(g.c.toString()) }
     var f by remember { mutableStateOf(g.f.toString()) }
     var w by remember { mutableStateOf(g.wGoal?.toString() ?: "") }
-    var key by remember { mutableStateOf(store.s.gemKey) }
-    var model by remember { mutableStateOf(store.s.gemModel) }
+    var aiBase by remember { mutableStateOf(store.s.aiBase) }
+    var key by remember { mutableStateOf(store.s.aiKey) }
+    var model by remember { mutableStateOf(store.s.aiModel) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         SectionCard("Daily goals") {
             FieldLabel("Calorie target"); FTF(cal, KeyboardType.Number) { cal = it }
@@ -540,16 +541,18 @@ fun GoalsScreen(store: Store, toast: (String) -> Unit) {
                 toast("Goals saved")
             }
         }
-        SectionCard("AI photo (Gemini)") {
-            Text("The Photo button sends the picture to Google's Gemini API to estimate macros. " +
-                "Your key is stored only on this device. Get a free key at aistudio.google.com. " +
-                "Estimates are approximate — review before adding.", color = Mut, fontSize = 11.sp)
+        SectionCard("AI model (open)") {
+            Text("Used for photo macros and AI workout routines. Works with any OpenAI-compatible " +
+                "endpoint — OpenRouter or Groq free tiers (free key, no payment), or a local Ollama " +
+                "server (leave the key blank). Settings stay on this device.", color = Mut, fontSize = 11.sp)
             Spacer(Modifier.height(10.dp))
-            FieldLabel("Gemini API key"); FTF(key) { key = it }
+            FieldLabel("Base URL"); FTF(aiBase) { aiBase = it }
             Spacer(Modifier.height(10.dp))
             FieldLabel("Model"); FTF(model) { model = it }
+            Spacer(Modifier.height(10.dp))
+            FieldLabel("API key (blank for local)"); FTF(key) { key = it }
             Spacer(Modifier.height(12.dp))
-            AccentButton("Save key") { store.saveGemini(key.trim(), model.trim()); toast(if (key.isBlank()) "Key cleared" else "Gemini key saved") }
+            AccentButton("Save") { store.saveAi(aiBase.trim(), key.trim(), model.trim()); toast("AI settings saved") }
         }
     }
 }
@@ -572,7 +575,7 @@ fun WorkoutScreen(store: Store, toast: (String) -> Unit) {
     val planUri = remember { FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", planFile) }
 
     fun handleRoutine(block: suspend () -> Routine?) {
-        if (store.s.gemKey.isBlank()) { toast("Add your Gemini key under Goals first"); return }
+        if (store.s.aiKey.isBlank()) { toast("Set your AI model under Goals first"); return }
         busy = true
         scope.launch {
             try {
@@ -588,11 +591,11 @@ fun WorkoutScreen(store: Store, toast: (String) -> Unit) {
     }
 
     val pickPlan = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) handleRoutine { Net.extractRoutineFromImageUri(ctx, uri, store.s.gemKey, store.s.gemModel) }
+        if (uri != null) handleRoutine { Net.extractRoutineFromImageUri(ctx, uri, store.s.aiBase, store.s.aiKey, store.s.aiModel) }
     }
     val scanPlan = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         if (ok) handleRoutine {
-            Net.extractRoutineFromImageUri(ctx, android.net.Uri.fromFile(planFile), store.s.gemKey, store.s.gemModel)
+            Net.extractRoutineFromImageUri(ctx, android.net.Uri.fromFile(planFile), store.s.aiBase, store.s.aiKey, store.s.aiModel)
         }
     }
 
@@ -609,7 +612,7 @@ fun WorkoutScreen(store: Store, toast: (String) -> Unit) {
             Spacer(Modifier.height(12.dp))
             AccentButton(if (busy) "Working…" else "Generate routine") {
                 if (requirement.isBlank()) toast("Describe what you want first")
-                else handleRoutine { Net.buildRoutine(requirement, store.s.gemKey, store.s.gemModel) }
+                else handleRoutine { Net.buildRoutine(requirement, store.s.aiBase, store.s.aiKey, store.s.aiModel) }
             }
         }
 
@@ -618,11 +621,11 @@ fun WorkoutScreen(store: Store, toast: (String) -> Unit) {
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlineButton("🖼️ Upload", Modifier.weight(1f)) {
-                    if (store.s.gemKey.isBlank()) toast("Add your Gemini key under Goals first")
+                    if (store.s.aiKey.isBlank()) toast("Set your AI model under Goals first")
                     else pickPlan.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 }
                 OutlineButton("📷 Scan", Modifier.weight(1f)) {
-                    if (store.s.gemKey.isBlank()) toast("Add your Gemini key under Goals first")
+                    if (store.s.aiKey.isBlank()) toast("Set your AI model under Goals first")
                     else try { scanPlan.launch(planUri) } catch (e: Exception) { toast("Camera unavailable") }
                 }
             }
@@ -666,28 +669,85 @@ fun WorkoutScreen(store: Store, toast: (String) -> Unit) {
                 Text("No routines yet — build one above.", color = Mut, fontSize = 13.sp)
             } else {
                 store.s.routines.forEachIndexed { i, r ->
-                    if (i > 0) Spacer(Modifier.height(6.dp))
-                    Card(colors = CardDefaults.cardColors(containerColor = Panel2), modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(12.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically) {
-                                Text(r.name, color = Accent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.weight(1f))
-                                Text("✕", color = Mut, fontSize = 16.sp,
-                                    modifier = Modifier.padding(4.dp).clickable { store.removeRoutine(i) })
-                            }
-                            r.days.forEach { d ->
-                                Spacer(Modifier.height(8.dp))
-                                Text(d.label, color = Txt, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                d.exercises.forEach { e ->
-                                    val extra = if (e.notes.isNotBlank()) " — ${e.notes}" else ""
-                                    Text("•  ${e.name}  ·  ${e.sets}×${e.reps}$extra", color = Mut, fontSize = 12.sp,
-                                        modifier = Modifier.padding(top = 2.dp))
-                                }
-                            }
-                        }
+                    if (i > 0) Spacer(Modifier.height(8.dp))
+                    RoutineCard(store, i, r)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RoutineCard(store: Store, i: Int, r: Routine) {
+    var editing by remember(i) { mutableStateOf(false) }
+    var nameField by remember(i, r.name) { mutableStateOf(r.name) }
+    var newDay by remember(i) { mutableStateOf("") }
+    Card(colors = CardDefaults.cardColors(containerColor = Panel2), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically) {
+                if (editing) {
+                    OutlinedTextField(nameField, { nameField = it }, singleLine = true,
+                        colors = tfColors(), modifier = Modifier.weight(1f))
+                } else {
+                    Text(r.name, color = Accent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f))
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(if (editing) "Done" else "Edit", color = Accent2, fontSize = 13.sp,
+                    modifier = Modifier.padding(4.dp).clickable {
+                        if (editing && nameField.trim() != r.name) store.renameRoutine(i, nameField.trim())
+                        editing = !editing
+                    })
+                Text("✕", color = Mut, fontSize = 16.sp,
+                    modifier = Modifier.padding(start = 8.dp, top = 4.dp, bottom = 4.dp).clickable { store.removeRoutine(i) })
+            }
+            r.days.forEachIndexed { d, day ->
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(day.label, color = Txt, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f))
+                    if (editing) Text("remove day", color = Bad, fontSize = 11.sp,
+                        modifier = Modifier.clickable { store.removeDay(i, d) })
+                }
+                day.exercises.forEachIndexed { e, ex ->
+                    Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically) {
+                        val extra = if (ex.notes.isNotBlank()) " — ${ex.notes}" else ""
+                        Text("•  ${ex.name}  ·  ${ex.sets}×${ex.reps}$extra", color = Mut, fontSize = 12.sp,
+                            modifier = Modifier.weight(1f))
+                        if (editing) Text("✕", color = Mut, fontSize = 13.sp,
+                            modifier = Modifier.padding(start = 6.dp).clickable { store.removeExercise(i, d, e) })
                     }
                 }
+                if (editing) AddExerciseRow(store, i, d)
+            }
+            if (editing) {
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f)) { FieldLabel("New day (e.g. Day 2 - Pull)"); FTF(newDay) { newDay = it } }
+                    OutlineButton("+ Day") { store.addDay(i, newDay.trim()); newDay = "" }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddExerciseRow(store: Store, i: Int, d: Int) {
+    var n by remember(i, d) { mutableStateOf("") }
+    var s by remember(i, d) { mutableStateOf("") }
+    var reps by remember(i, d) { mutableStateOf("") }
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.weight(2f)) { FieldLabel("Exercise"); FTF(n) { n = it } }
+        Column(Modifier.weight(1f)) { FieldLabel("Sets"); FTF(s, KeyboardType.Number) { s = it } }
+        Column(Modifier.weight(1f)) { FieldLabel("Reps"); FTF(reps) { reps = it } }
+        OutlineButton("+") {
+            if (n.isNotBlank()) {
+                store.addExercise(i, d, Exercise(n.trim(), s.toIntOrNull() ?: 3, reps.ifBlank { "10" }))
+                n = ""; s = ""; reps = ""
             }
         }
     }

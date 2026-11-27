@@ -55,8 +55,9 @@ data class AppState(
     val days: MutableMap<String, DayData> = mutableMapOf(),
     val weights: MutableList<WeightEntry> = mutableListOf(),
     val routines: MutableList<Routine> = mutableListOf(),
-    var gemKey: String = "",
-    var gemModel: String = "gemini-2.0-flash"
+    var aiBase: String = "https://openrouter.ai/api/v1",
+    var aiKey: String = "",
+    var aiModel: String = "google/gemma-3-27b-it:free"
 )
 
 object FoodDb {
@@ -164,14 +165,34 @@ class Store(private val ctx: Context) {
 
     fun addRoutine(r: Routine) { s.routines.add(0, r); persist() }
     fun removeRoutine(index: Int) { if (index in s.routines.indices) { s.routines.removeAt(index); persist() } }
+    fun renameRoutine(i: Int, name: String) {
+        if (i in s.routines.indices) { s.routines[i] = s.routines[i].copy(name = name.ifBlank { "Routine" }); persist() }
+    }
+    fun addDay(i: Int, label: String) {
+        if (i in s.routines.indices) { s.routines[i].days.add(WorkoutDay(label.ifBlank { "Day ${s.routines[i].days.size + 1}" })); persist() }
+    }
+    fun removeDay(i: Int, d: Int) {
+        if (i in s.routines.indices && d in s.routines[i].days.indices) { s.routines[i].days.removeAt(d); persist() }
+    }
+    fun addExercise(i: Int, d: Int, ex: Exercise) {
+        if (i in s.routines.indices && d in s.routines[i].days.indices) { s.routines[i].days[d].exercises.add(ex); persist() }
+    }
+    fun removeExercise(i: Int, d: Int, e: Int) {
+        if (i in s.routines.indices && d in s.routines[i].days.indices && e in s.routines[i].days[d].exercises.indices) {
+            s.routines[i].days[d].exercises.removeAt(e); persist()
+        }
+    }
 
     fun saveGoals(g: Goals) {
         s.goals.cal = g.cal; s.goals.p = g.p; s.goals.c = g.c; s.goals.f = g.f; s.goals.wGoal = g.wGoal
         persist()
     }
 
-    fun saveGemini(key: String, model: String) {
-        s.gemKey = key; s.gemModel = model.ifBlank { "gemini-2.0-flash" }; persist()
+    fun saveAi(base: String, key: String, model: String) {
+        s.aiBase = base.ifBlank { "https://openrouter.ai/api/v1" }
+        s.aiKey = key
+        s.aiModel = model.ifBlank { "google/gemma-3-27b-it:free" }
+        persist()
     }
 
     fun totals(): IntArray {

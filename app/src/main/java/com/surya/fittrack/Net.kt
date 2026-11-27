@@ -80,109 +80,94 @@ object Net {
         }
     }
 
-    // ---- Gemini photo analysis (needs internet + user key) ----
-    suspend fun analyzePhoto(file: File, apiKey: String, model: String): List<DetectedFood> =
-        analyzeBytes(file.readBytes(), "image/jpeg", apiKey, model)
+    private const val FOOD_PROMPT =
+        "Identify each distinct food in this image and estimate the macros for the portion visible. " +
+            "Reply ONLY with a JSON array, no prose, each element: " +
+            "{\"name\":string,\"calories\":number,\"protein_g\":number,\"carbs_g\":number,\"fat_g\":number,\"serving\":string}."
+
+    suspend fun analyzePhoto(file: File, base: String, apiKey: String, model: String): List<DetectedFood> =
+        analyzeBytes(file.readBytes(), "image/jpeg", base, apiKey, model)
 
     /** Analyse an image the user picked from the gallery (content Uri). */
-    suspend fun analyzeImageUri(ctx: Context, uri: Uri, apiKey: String, model: String): List<DetectedFood> =
+    suspend fun analyzeImageUri(ctx: Context, uri: Uri, base: String, apiKey: String, model: String): List<DetectedFood> =
         withContext(Dispatchers.IO) {
-            val mime = ctx.contentResolver.getType(uri) ?: "image/jpeg"
-            val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                ?: throw RuntimeException("Couldn't read the selected image")
-            analyzeBytes(bytes, if (mime.startsWith("image/")) mime else "image/jpeg", apiKey, model)
+            val (bytes, mime) = readImage(ctx, uri)
+            analyzeBytes(bytes, mime, base, apiKey, model)
         }
 
-    private suspend fun analyzeBytes(bytes: ByteArray, mime: String, apiKey: String, model: String): List<DetectedFood> =
-        withContext(Dispatchers.IO) {
-            val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-            val prompt = "Identify each distinct food in this image and estimate the macros for the " +
-                "portion visible. Reply ONLY with a JSON array, no prose, each element: " +
-                "{\"name\":string,\"calories\":number,\"protein_g\":number,\"carbs_g\":number," +
-                "\"fat_g\":number,\"serving\":string}."
-            val body = buildJsonObject {
-                put("contents", buildJsonArray {
-                    add(buildJsonObject {
-                        put("parts", buildJsonArray {
-                            add(buildJsonObject { put("text", prompt) })
-                            add(buildJsonObject {
-                                put("inline_data", buildJsonObject {
-                                    put("mime_type", mime)
-                                    put("data", b64)
-                                })
-                            })
-                        })
-                    })
-                })
-            }.toString()
-            val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
-            val req = Request.Builder().url(url)
-                .post(body.toRequestBody("application/json".toMediaType()))
-                .build()
-            client.newCall(req).execute().use { resp ->
-                val text = resp.body?.string() ?: return@withContext emptyList()
-                if (!resp.isSuccessful) throw RuntimeException("HTTP ${resp.code}: ${text.take(140)}")
-                val root = json.parseToJsonElement(text).jsonObject
-                val parts = root["candidates"]?.jsonArray?.firstOrNull()
-                    ?.jsonObject?.get("content")?.jsonObject?.get("parts")?.jsonArray
-                val out = StringBuilder()
-                parts?.forEach { out.append(it.jsonObject["text"]?.jsonPrimitive?.contentOrNull ?: "") }
-                parseFoodJson(out.toString())
-            }
+    private suspend fun analyzeBytes(bytes: ByteArray, mime: String, base: String, apiKey: String, model: String): List<DetectedFood> =
+        parseFoodJson(chatVision(base, apiKey, model, FOOD_PROMPT, bytes, mime))
+
+    private fun readImage(ctx: Context, uri: Uri): Pair<ByteArray, String> {
+        val mime = (ctx.contentResolver.getType(uri) ?: "image/jpeg").let {
+            if (it.startsWith("image/")) it else "image/jpeg"
         }
+        val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: throw RuntimeException("Couldn't read the selected image")
+        return bytes to mime
+    }
 
     private const val ROUTINE_SCHEMA =
         "{\"name\":string,\"days\":[{\"label\":string,\"exercises\":" +
             "[{\"name\":string,\"sets\":number,\"reps\":string,\"notes\":string}]}]}"
 
     /** Generate a routine from a free-text requirement. */
-    suspend fun buildRoutine(requirement: String, apiKey: String, model: String): Routine? {
+    suspend fun buildRoutine(requirement: String, base: String, apiKey: String, model: String): Routine? {
         val prompt = "Create a workout routine for this requirement: $requirement. " +
             "Reply ONLY with JSON, no prose: $ROUTINE_SCHEMA. " +
             "Keep it realistic and concise, 3-6 exercises per day, use the number of days the user asked for."
-        val txt = generate(apiKey, model) { add(buildJsonObject { put("text", prompt) }) }
-        return parseRoutine(txt)
+        return parseRoutine(chatText(base, apiKey, model, prompt))
     }
 
     /** Extract a routine from a photo/screenshot of a workout plan. */
-    suspend fun extractRoutineFromImageUri(ctx: Context, uri: Uri, apiKey: String, model: String): Routine? =
+    suspend fun extractRoutineFromImageUri(ctx: Context, uri: Uri, base: String, apiKey: String, model: String): Routine? =
         withContext(Dispatchers.IO) {
-            val mime = (ctx.contentResolver.getType(uri) ?: "image/jpeg").let {
-                if (it.startsWith("image/")) it else "image/jpeg"
-            }
-            val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                ?: throw RuntimeException("Couldn't read the selected image")
-            val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+            val (bytes, mime) = readImage(ctx, uri)
             val prompt = "This image shows a workout plan or routine. Extract it faithfully as JSON, " +
                 "no prose: $ROUTINE_SCHEMA."
-            val txt = generate(apiKey, model) {
-                add(buildJsonObject { put("text", prompt) })
-                add(buildJsonObject {
-                    put("inline_data", buildJsonObject { put("mime_type", mime); put("data", b64) })
-                })
-            }
-            parseRoutine(txt)
+            parseRoutine(chatVision(base, apiKey, model, prompt, bytes, mime))
         }
 
-    private suspend fun generate(apiKey: String, model: String, parts: JsonArrayBuilder.() -> Unit): String =
+    // ---- OpenAI-compatible chat (works with OpenRouter, Groq, Ollama, etc.) ----
+    private suspend fun chatText(base: String, apiKey: String, model: String, prompt: String): String =
+        chat(base, apiKey, model, buildJsonArray {
+            add(buildJsonObject { put("role", "user"); put("content", prompt) })
+        })
+
+    private suspend fun chatVision(base: String, apiKey: String, model: String, prompt: String, bytes: ByteArray, mime: String): String {
+        val dataUrl = "data:$mime;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
+        return chat(base, apiKey, model, buildJsonArray {
+            add(buildJsonObject {
+                put("role", "user")
+                put("content", buildJsonArray {
+                    add(buildJsonObject { put("type", "text"); put("text", prompt) })
+                    add(buildJsonObject {
+                        put("type", "image_url")
+                        put("image_url", buildJsonObject { put("url", dataUrl) })
+                    })
+                })
+            })
+        })
+    }
+
+    private suspend fun chat(base: String, apiKey: String, model: String, messages: JsonArray): String =
         withContext(Dispatchers.IO) {
             val body = buildJsonObject {
-                put("contents", buildJsonArray {
-                    add(buildJsonObject { put("parts", buildJsonArray(parts)) })
-                })
+                put("model", model)
+                put("messages", messages)
+                put("temperature", 0.3)
             }.toString()
-            val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
-            val req = Request.Builder().url(url)
-                .post(body.toRequestBody("application/json".toMediaType())).build()
-            client.newCall(req).execute().use { resp ->
+            val url = base.trimEnd('/') + "/chat/completions"
+            val builder = Request.Builder().url(url)
+                .post(body.toRequestBody("application/json".toMediaType()))
+                .addHeader("X-Title", "FitTrack")
+            if (apiKey.isNotBlank()) builder.addHeader("Authorization", "Bearer $apiKey")
+            client.newCall(builder.build()).execute().use { resp ->
                 val text = resp.body?.string() ?: ""
-                if (!resp.isSuccessful) throw RuntimeException("HTTP ${resp.code}: ${text.take(140)}")
+                if (!resp.isSuccessful) throw RuntimeException("HTTP ${resp.code}: ${text.take(160)}")
                 val root = json.parseToJsonElement(text).jsonObject
-                val rparts = root["candidates"]?.jsonArray?.firstOrNull()
-                    ?.jsonObject?.get("content")?.jsonObject?.get("parts")?.jsonArray
-                val out = StringBuilder()
-                rparts?.forEach { out.append(it.jsonObject["text"]?.jsonPrimitive?.contentOrNull ?: "") }
-                out.toString()
+                root["choices"]?.jsonArray?.firstOrNull()?.jsonObject
+                    ?.get("message")?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull ?: ""
             }
         }
 
