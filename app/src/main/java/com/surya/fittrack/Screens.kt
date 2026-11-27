@@ -1,0 +1,553 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
+package com.surya.fittrack
+
+import android.content.Intent
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.launch
+import java.io.File
+import kotlin.math.max
+import kotlin.math.min
+
+private fun tfColors() = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = Txt, unfocusedTextColor = Txt,
+    focusedContainerColor = Panel2, unfocusedContainerColor = Panel2,
+    focusedBorderColor = Accent, unfocusedBorderColor = Line,
+    cursorColor = Accent,
+    focusedLabelColor = Mut, unfocusedLabelColor = Mut,
+    focusedPlaceholderColor = Mut, unfocusedPlaceholderColor = Mut
+)
+
+@Composable
+private fun SectionCard(title: String, content: @Composable () -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = Panel),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp)
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Text(title.uppercase(), color = Mut, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(12.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+private fun Pill(value: String, label: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier.clip(RoundedCornerShape(10.dp)).padding(2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(value, color = Txt, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Text(label, color = Mut, fontSize = 11.sp)
+    }
+}
+
+@Composable
+private fun MacroRing(eaten: Int, goal: Int) {
+    val pct = if (goal > 0) min(1f, eaten.toFloat() / goal) else 0f
+    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(130.dp)) {
+        Canvas(Modifier.size(130.dp)) {
+            val stroke = 12.dp.toPx()
+            val d = size.minDimension - stroke
+            val topLeft = Offset((size.width - d) / 2, (size.height - d) / 2)
+            drawArc(Panel2, 0f, 360f, false, topLeft, Size(d, d), style = Stroke(stroke, cap = StrokeCap.Round))
+            drawArc(
+                if (eaten > goal) Bad else Accent, -90f, 360f * pct, false,
+                topLeft, Size(d, d), style = Stroke(stroke, cap = StrokeCap.Round)
+            )
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("${goal - eaten}", color = Txt, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Text("kcal left", color = Mut, fontSize = 11.sp)
+        }
+    }
+}
+
+@Composable
+private fun MacroBar(name: String, v: Int, goal: Int, color: Color) {
+    Column(Modifier.padding(vertical = 4.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(name, color = Txt, fontSize = 13.sp)
+            Text("$v / $goal g", color = Txt, fontSize = 13.sp)
+        }
+        Spacer(Modifier.height(5.dp))
+        Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(6.dp))) {
+            Box(Modifier.fillMaxSize().clip(RoundedCornerShape(6.dp)).let { it }) {
+                Canvas(Modifier.fillMaxSize()) {
+                    drawRect(Panel2, size = size)
+                    val w = if (goal > 0) min(1f, v.toFloat() / goal) else 0f
+                    drawRect(color, size = Size(size.width * w, size.height))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccentButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Button(
+        onClick = onClick, modifier = modifier,
+        colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color(0xFF06251A))
+    ) { Text(text, fontWeight = FontWeight.SemiBold) }
+}
+
+@Composable
+private fun OutlineButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Button(
+        onClick = onClick, modifier = modifier,
+        colors = ButtonDefaults.buttonColors(containerColor = Panel2, contentColor = Txt)
+    ) { Text(text) }
+}
+
+@Composable
+fun HomeScreen(store: Store, toast: (String) -> Unit) {
+    store.tick // subscribe to changes
+    val scope = rememberCoroutineScope()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+
+    var meal by remember { mutableStateOf(store.currentMeal) }
+    var parseText by remember { mutableStateOf("") }
+    var searchText by remember { mutableStateOf("") }
+    var detectedTitle by remember { mutableStateOf("") }
+    var detected by remember { mutableStateOf<List<DetectedFood>>(emptyList()) }
+    var pendingMode by remember { mutableStateOf("") }
+
+    val photoFile = remember { File(ctx.cacheDir, "images").apply { mkdirs() }.let { File(it, "capture.jpg") } }
+    val photoUri = remember {
+        FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", photoFile)
+    }
+
+    val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        if (!ok) return@rememberLauncherForActivityResult
+        if (pendingMode == "barcode") {
+            detectedTitle = "Reading barcode…"; detected = emptyList()
+            scope.launch {
+                val code = Net.scanBarcode(photoFile)
+                if (code == null) { toast("No barcode found — fill the frame and retry"); detectedTitle = ""; return@launch }
+                val food = Net.lookupBarcode(code)
+                if (food == null) { toast("Not in OpenFoodFacts ($code) — add it under Foods"); detectedTitle = "" }
+                else { detectedTitle = "Scanned product"; detected = listOf(food) }
+            }
+        } else {
+            detectedTitle = "Analysing photo…"; detected = emptyList()
+            scope.launch {
+                try {
+                    val items = Net.analyzePhoto(photoFile, store.s.gemKey, store.s.gemModel)
+                    if (items.isEmpty()) { toast("Nothing detected — try again or type it"); detectedTitle = "" }
+                    else { detectedTitle = "Detected in photo"; detected = items }
+                } catch (e: Exception) {
+                    toast("Photo analysis failed: ${e.message}"); detectedTitle = ""
+                }
+            }
+        }
+    }
+
+    val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val text = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        if (text != null) { parseText = text; runParse(store, meal, parseText) { m -> toast(m); parseText = "" } }
+    }
+
+    val totals = store.totals()
+    val g = store.s.goals
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Text("FitTrack", color = Txt, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(14.dp))
+
+        SectionCard("Today") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                MacroRing(totals[0], g.cal)
+                Spacer(Modifier.width(18.dp))
+                Column(Modifier.weight(1f)) {
+                    MacroBar("Protein", totals[1], g.p, Accent)
+                    MacroBar("Carbs", totals[2], g.c, Accent2)
+                    MacroBar("Fat", totals[3], g.f, Warn)
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                Pill("${totals[0]}", "eaten")
+                Pill("${g.cal}", "goal")
+                Pill("${store.day().water}", "water")
+            }
+        }
+
+        SectionCard("Water") {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlineButton("−") { store.addWater(-1) }
+                Pill("${store.day().water}", "of 8 glasses", Modifier.weight(1f))
+                AccentButton("+ glass") { store.addWater(1) }
+            }
+        }
+
+        SectionCard("Log food") {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("Breakfast", "Lunch", "Dinner", "Snack").forEach { m ->
+                    FilterChip(
+                        selected = meal == m,
+                        onClick = { meal = m; store.currentMeal = m },
+                        label = { Text(m, fontSize = 12.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = Accent,
+                            selectedLabelColor = Color(0xFF06251A),
+                            containerColor = Panel2,
+                            labelColor = Mut
+                        )
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlineButton("🎤 Speak", Modifier.weight(1f)) {
+                    val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+                        putExtra(RecognizerIntent.EXTRA_PROMPT, "Say your meal")
+                    }
+                    try { voice.launch(i) } catch (e: Exception) { toast("Voice not available — type instead") }
+                }
+                OutlineButton("📷 Photo", Modifier.weight(1f)) {
+                    if (store.s.gemKey.isBlank()) { toast("Add your Gemini key under Goals first"); }
+                    else { pendingMode = "photo"; try { takePicture.launch(photoUri) } catch (e: Exception) { toast("Camera unavailable") } }
+                }
+                OutlineButton("▦ Barcode", Modifier.weight(1f)) {
+                    pendingMode = "barcode"; try { takePicture.launch(photoUri) } catch (e: Exception) { toast("Camera unavailable") }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = parseText, onValueChange = { parseText = it },
+                    placeholder = { Text("Type a meal: 2 roti, dal, chai") },
+                    singleLine = true, colors = tfColors(), modifier = Modifier.weight(1f)
+                )
+                AccentButton("Add") {
+                    runParse(store, meal, parseText) { m -> toast(m); parseText = "" }
+                }
+            }
+
+            if (detectedTitle.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                DetectedCard(detectedTitle, detected,
+                    onAdd = { store.addDetected(it); toast("${it.n} added") },
+                    onAddAll = { detected.forEach { store.addDetected(it) }; detected = emptyList(); detectedTitle = "" },
+                    onDismiss = { detected = emptyList(); detectedTitle = "" })
+            }
+
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = searchText, onValueChange = { searchText = it },
+                placeholder = { Text("…or search a single food") },
+                singleLine = true, colors = tfColors(), modifier = Modifier.fillMaxWidth()
+            )
+            if (searchText.isNotBlank()) {
+                val q = searchText.lowercase()
+                val hits = store.allFoods().filter {
+                    it.n.lowercase().contains(q) || it.k.any { k -> k.contains(q) }
+                }.take(6)
+                hits.forEach { f ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(f.n, color = Txt, fontSize = 13.sp)
+                        OutlineButton("Add") { store.addFood(f); searchText = ""; toast("${f.n} added") }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            val log = store.day().log
+            if (log.isEmpty()) {
+                Text("Nothing logged yet today.", color = Mut, fontSize = 13.sp)
+            } else {
+                log.forEachIndexed { i, x ->
+                    HorizontalDivider(color = Line)
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(x.n, color = Txt, fontSize = 14.sp)
+                            Text("${x.meal} · ${x.cal} kcal · P${x.p} C${x.c} F${x.f}", color = Mut, fontSize = 12.sp)
+                        }
+                        Text("✕", color = Mut, fontSize = 16.sp, modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .padding(8.dp)
+                            .let { it }
+                            .clickable { store.removeLog(i) })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetectedCard(
+    title: String, items: List<DetectedFood>,
+    onAdd: (DetectedFood) -> Unit, onAddAll: () -> Unit, onDismiss: () -> Unit
+) {
+    Card(colors = CardDefaults.cardColors(containerColor = Panel2), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp)) {
+            Text(title, color = Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            items.forEach { it0 ->
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(it0.n, color = Txt, fontSize = 13.sp)
+                        Text("${it0.cal} kcal · P${it0.p} C${it0.c} F${it0.f} · ${it0.s}", color = Mut, fontSize = 11.sp)
+                    }
+                    AccentButton("Add") { onAdd(it0) }
+                }
+            }
+            if (items.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AccentButton("Add all") { onAddAll() }
+                    OutlineButton("Dismiss") { onDismiss() }
+                }
+                Text("AI/label estimates — review before trusting.", color = Mut, fontSize = 11.sp,
+                    modifier = Modifier.padding(top = 6.dp))
+            }
+        }
+    }
+}
+
+private fun runParse(store: Store, meal: String, text: String, done: (String) -> Unit) {
+    if (text.isBlank()) { done("Type what you ate"); return }
+    store.currentMeal = meal
+    val r = MealParser.parse(text, store.allFoods())
+    r.added.forEach { (f, q) -> store.addFood(f, q) }
+    val msg = when {
+        r.added.isNotEmpty() && r.misses.isEmpty() -> "${r.added.size} item(s) logged"
+        r.added.isNotEmpty() -> "${r.added.size} logged · couldn't match: ${r.misses.joinToString(", ")}"
+        else -> "Couldn't match: ${r.misses.joinToString(", ")}"
+    }
+    done(msg)
+}
+
+@Composable
+fun WeightScreen(store: Store, toast: (String) -> Unit) {
+    store.tick
+    var input by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Text("Weight", color = Txt, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(14.dp))
+        SectionCard("Log weight") {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = input, onValueChange = { input = it },
+                    placeholder = { Text("kg") }, singleLine = true, colors = tfColors(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.weight(1f)
+                )
+                AccentButton("Save") {
+                    val v = input.toDoubleOrNull()
+                    if (v == null) toast("Enter a weight") else { store.logWeight(v); input = ""; toast("Weight saved") }
+                }
+            }
+        }
+        SectionCard("Trend") {
+            val w = store.s.weights
+            val now = w.lastOrNull()?.kg
+            val start = w.firstOrNull()?.kg
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                Pill(now?.let { "$it kg" } ?: "—", "current")
+                Pill(store.s.goals.wGoal?.let { "$it kg" } ?: "—", "goal")
+                Pill(if (now != null && start != null) {
+                    val ch = now - start; (if (ch > 0) "+" else "") + String.format("%.1f", ch) + " kg"
+                } else "—", "since start")
+            }
+            Spacer(Modifier.height(10.dp))
+            if (w.isEmpty()) {
+                Text("No entries yet — log your first weight above.", color = Mut, fontSize = 13.sp)
+            } else {
+                val last = w.takeLast(14)
+                val mx = last.maxOf { it.kg }; val mn = last.minOf { it.kg }; val span = max(0.0001, mx - mn)
+                Row(Modifier.fillMaxWidth().height(120.dp), verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    last.forEach { e ->
+                        val h = (0.15 + (e.kg - mn) / span * 0.85).toFloat()
+                        Box(Modifier.weight(1f).fillMaxHeight(h).clip(RoundedCornerShape(4.dp))) {
+                            Canvas(Modifier.fillMaxSize()) { drawRect(Accent2, size = size) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun FoodsScreen(store: Store, toast: (String) -> Unit) {
+    store.tick
+    var name by remember { mutableStateOf("") }
+    var cal by remember { mutableStateOf("") }
+    var serve by remember { mutableStateOf("") }
+    var p by remember { mutableStateOf("") }
+    var c by remember { mutableStateOf("") }
+    var f by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Text("Foods", color = Txt, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(14.dp))
+        SectionCard("Add a custom food") {
+            FieldLabel("Name"); FTF(name) { name = it }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.weight(1f)) { FieldLabel("Calories"); FTF(cal, KeyboardType.Number) { cal = it } }
+                Column(Modifier.weight(1f)) { FieldLabel("Serving"); FTF(serve) { serve = it } }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.weight(1f)) { FieldLabel("Protein g"); FTF(p, KeyboardType.Number) { p = it } }
+                Column(Modifier.weight(1f)) { FieldLabel("Carbs g"); FTF(c, KeyboardType.Number) { c = it } }
+            }
+            Spacer(Modifier.height(10.dp))
+            FieldLabel("Fat g"); FTF(f, KeyboardType.Number) { f = it }
+            Spacer(Modifier.height(12.dp))
+            AccentButton("Save food") {
+                val kc = cal.toIntOrNull()
+                if (name.isBlank() || kc == null) toast("Name and calories required")
+                else {
+                    store.addCustom(Food(name.trim(), kc, p.toIntOrNull() ?: 0, c.toIntOrNull() ?: 0,
+                        f.toIntOrNull() ?: 0, serve.ifBlank { "1 serving" }, listOf(name.lowercase())))
+                    name = ""; cal = ""; serve = ""; p = ""; c = ""; f = ""; toast("Food saved")
+                }
+            }
+        }
+        SectionCard("My foods") {
+            if (store.s.custom.isEmpty()) {
+                Text("Your custom foods will appear here.", color = Mut, fontSize = 13.sp)
+            } else {
+                store.s.custom.forEachIndexed { i, food ->
+                    HorizontalDivider(color = Line)
+                    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(food.n, color = Txt, fontSize = 14.sp)
+                            Text("${food.cal} kcal · ${food.s} · P${food.p} C${food.c} F${food.f}", color = Mut, fontSize = 12.sp)
+                        }
+                        Text("✕", color = Mut, fontSize = 16.sp,
+                            modifier = Modifier.padding(8.dp).clickable { store.removeCustom(i) })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun GoalsScreen(store: Store, toast: (String) -> Unit) {
+    store.tick
+    val g = store.s.goals
+    var cal by remember { mutableStateOf(g.cal.toString()) }
+    var p by remember { mutableStateOf(g.p.toString()) }
+    var c by remember { mutableStateOf(g.c.toString()) }
+    var f by remember { mutableStateOf(g.f.toString()) }
+    var w by remember { mutableStateOf(g.wGoal?.toString() ?: "") }
+    var key by remember { mutableStateOf(store.s.gemKey) }
+    var model by remember { mutableStateOf(store.s.gemModel) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Text("Goals", color = Txt, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(14.dp))
+        SectionCard("Daily goals") {
+            FieldLabel("Calorie target"); FTF(cal, KeyboardType.Number) { cal = it }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.weight(1f)) { FieldLabel("Protein g"); FTF(p, KeyboardType.Number) { p = it } }
+                Column(Modifier.weight(1f)) { FieldLabel("Carbs g"); FTF(c, KeyboardType.Number) { c = it } }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.weight(1f)) { FieldLabel("Fat g"); FTF(f, KeyboardType.Number) { f = it } }
+                Column(Modifier.weight(1f)) { FieldLabel("Weight goal kg"); FTF(w, KeyboardType.Decimal) { w = it } }
+            }
+            Spacer(Modifier.height(12.dp))
+            AccentButton("Save goals") {
+                store.saveGoals(Goals(cal.toIntOrNull() ?: 2000, p.toIntOrNull() ?: 0,
+                    c.toIntOrNull() ?: 0, f.toIntOrNull() ?: 0, w.toDoubleOrNull()))
+                toast("Goals saved")
+            }
+        }
+        SectionCard("AI photo (Gemini)") {
+            Text("The Photo button sends the picture to Google's Gemini API to estimate macros. " +
+                "Your key is stored only on this device. Get a free key at aistudio.google.com. " +
+                "Estimates are approximate — review before adding.", color = Mut, fontSize = 11.sp)
+            Spacer(Modifier.height(10.dp))
+            FieldLabel("Gemini API key"); FTF(key) { key = it }
+            Spacer(Modifier.height(10.dp))
+            FieldLabel("Model"); FTF(model) { model = it }
+            Spacer(Modifier.height(12.dp))
+            AccentButton("Save key") { store.saveGemini(key.trim(), model.trim()); toast(if (key.isBlank()) "Key cleared" else "Gemini key saved") }
+        }
+    }
+}
+
+@Composable
+private fun FieldLabel(t: String) { Text(t, color = Mut, fontSize = 12.sp) }
+
+@Composable
+private fun FTF(value: String, type: KeyboardType = KeyboardType.Text, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value, onValueChange = onChange, singleLine = true, colors = tfColors(),
+        keyboardOptions = KeyboardOptions(keyboardType = type),
+        modifier = Modifier.fillMaxWidth()
+    )
+}
