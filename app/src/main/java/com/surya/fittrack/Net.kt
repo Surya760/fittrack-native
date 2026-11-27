@@ -1,6 +1,8 @@
 package com.surya.fittrack
 
+import android.content.Context
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.util.Base64
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.barcode.BarcodeScanning
@@ -78,10 +80,21 @@ object Net {
 
     // ---- Gemini photo analysis (needs internet + user key) ----
     suspend fun analyzePhoto(file: File, apiKey: String, model: String): List<DetectedFood> =
+        analyzeBytes(file.readBytes(), "image/jpeg", apiKey, model)
+
+    /** Analyse an image the user picked from the gallery (content Uri). */
+    suspend fun analyzeImageUri(ctx: Context, uri: Uri, apiKey: String, model: String): List<DetectedFood> =
         withContext(Dispatchers.IO) {
-            val bytes = file.readBytes()
+            val mime = ctx.contentResolver.getType(uri) ?: "image/jpeg"
+            val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: throw RuntimeException("Couldn't read the selected image")
+            analyzeBytes(bytes, if (mime.startsWith("image/")) mime else "image/jpeg", apiKey, model)
+        }
+
+    private suspend fun analyzeBytes(bytes: ByteArray, mime: String, apiKey: String, model: String): List<DetectedFood> =
+        withContext(Dispatchers.IO) {
             val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-            val prompt = "Identify each distinct food in this photo and estimate the macros for the " +
+            val prompt = "Identify each distinct food in this image and estimate the macros for the " +
                 "portion visible. Reply ONLY with a JSON array, no prose, each element: " +
                 "{\"name\":string,\"calories\":number,\"protein_g\":number,\"carbs_g\":number," +
                 "\"fat_g\":number,\"serving\":string}."
@@ -92,7 +105,7 @@ object Net {
                             add(buildJsonObject { put("text", prompt) })
                             add(buildJsonObject {
                                 put("inline_data", buildJsonObject {
-                                    put("mime_type", "image/jpeg")
+                                    put("mime_type", mime)
                                     put("data", b64)
                                 })
                             })

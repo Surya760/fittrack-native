@@ -5,6 +5,7 @@ package com.surya.fittrack
 import android.content.Intent
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
@@ -193,6 +194,21 @@ fun HomeScreen(store: Store, toast: (String) -> Unit) {
         }
     }
 
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        if (store.s.gemKey.isBlank()) { toast("Add your Gemini key under Goals first"); return@rememberLauncherForActivityResult }
+        detectedTitle = "Analysing image…"; detected = emptyList()
+        scope.launch {
+            try {
+                val items = Net.analyzeImageUri(ctx, uri, store.s.gemKey, store.s.gemModel)
+                if (items.isEmpty()) { toast("Nothing detected — try another image or type it"); detectedTitle = "" }
+                else { detectedTitle = "Detected in image"; detected = items }
+            } catch (e: Exception) {
+                toast("Image analysis failed: ${e.message}"); detectedTitle = ""
+            }
+        }
+    }
+
     val voice = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         val text = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
         if (text != null) { parseText = text; runParse(store, meal, parseText) { m -> toast(m); parseText = "" } }
@@ -265,6 +281,11 @@ fun HomeScreen(store: Store, toast: (String) -> Unit) {
                 OutlineButton("▦ Barcode", Modifier.weight(1f)) {
                     pendingMode = "barcode"; try { takePicture.launch(photoUri) } catch (e: Exception) { toast("Camera unavailable") }
                 }
+            }
+            Spacer(Modifier.height(8.dp))
+            OutlineButton("🖼️  Upload image from gallery", Modifier.fillMaxWidth()) {
+                if (store.s.gemKey.isBlank()) toast("Add your Gemini key under Goals first")
+                else pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             }
             Spacer(Modifier.height(10.dp))
 
