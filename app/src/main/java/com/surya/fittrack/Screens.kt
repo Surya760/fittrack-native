@@ -58,6 +58,7 @@ import java.io.File
 import kotlin.math.max
 import kotlin.math.min
 
+@Composable
 private fun tfColors() = OutlinedTextFieldDefaults.colors(
     focusedTextColor = Txt, unfocusedTextColor = Txt,
     focusedContainerColor = Panel2, unfocusedContainerColor = Panel2,
