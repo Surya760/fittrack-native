@@ -8,7 +8,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,6 +54,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
@@ -153,7 +156,7 @@ private fun OutlineButton(text: String, modifier: Modifier = Modifier, onClick: 
 }
 
 @Composable
-fun HomeScreen(store: Store, toast: (String) -> Unit) {
+fun HomeScreen(store: Store, toast: (String) -> Unit, showUndo: (String, () -> Unit) -> Unit) {
     store.tick // subscribe to changes
     val scope = rememberCoroutineScope()
     val ctx = androidx.compose.ui.platform.LocalContext.current
@@ -219,6 +222,11 @@ fun HomeScreen(store: Store, toast: (String) -> Unit) {
     val g = store.s.goals
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        val streak = store.streak()
+        if (streak > 0) {
+            Text("🔥 $streak day streak", color = Warn, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(bottom = 10.dp))
+        }
         SectionCard("Today") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 MacroRing(totals[0], g.cal)
@@ -243,6 +251,30 @@ fun HomeScreen(store: Store, toast: (String) -> Unit) {
                 Pill("${store.day().water}", "of 8 glasses", Modifier.weight(1f))
                 AccentButton("+ glass") { store.addWater(1) }
             }
+        }
+
+        SectionCard("Last 7 days") {
+            val data = store.last7Calories()
+            val mx = maxOf(g.cal, data.maxOf { it.second }).coerceAtLeast(1)
+            Row(Modifier.fillMaxWidth().height(110.dp), verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                data.forEach { (_, cal) ->
+                    val h = (cal.toFloat() / mx).coerceIn(0.02f, 1f)
+                    Box(Modifier.weight(1f).fillMaxHeight(h).clip(RoundedCornerShape(4.dp))) {
+                        Canvas(Modifier.fillMaxSize()) { drawRect(if (cal > g.cal) Bad else Accent, size = size) }
+                    }
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                data.forEach { (lbl, _) ->
+                    Text(lbl, color = Mut, fontSize = 10.sp, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+                }
+            }
+            val logged = data.map { it.second }.filter { it > 0 }
+            val avg = if (logged.isEmpty()) 0 else logged.average().toInt()
+            Spacer(Modifier.height(8.dp))
+            Text("Avg $avg kcal on logged days · goal ${g.cal}", color = Mut, fontSize = 12.sp)
         }
 
         SectionCard("Log food") {
@@ -307,6 +339,22 @@ fun HomeScreen(store: Store, toast: (String) -> Unit) {
                     onDismiss = { detected = emptyList(); detectedTitle = "" })
             }
 
+            if (store.s.recent.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                Text("Recent", color = Mut, fontSize = 12.sp)
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    store.s.recent.forEach { f ->
+                        Text(f.n, color = Txt, fontSize = 12.sp, modifier = Modifier
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Panel2)
+                            .clickable { store.addFood(f); toast("${f.n} added") }
+                            .padding(horizontal = 12.dp, vertical = 8.dp))
+                    }
+                }
+            }
+
             Spacer(Modifier.height(12.dp))
             OutlinedTextField(
                 value = searchText, onValueChange = { searchText = it },
@@ -348,8 +396,10 @@ fun HomeScreen(store: Store, toast: (String) -> Unit) {
                         Text("✕", color = Mut, fontSize = 16.sp, modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .padding(8.dp)
-                            .let { it }
-                            .clickable { store.removeLog(i) })
+                            .clickable {
+                                val removed = store.removeLog(i)
+                                if (removed != null) showUndo("Removed ${removed.n}") { store.readdLog(removed) }
+                            })
                     }
                 }
             }
@@ -406,6 +456,9 @@ private fun runParse(store: Store, meal: String, text: String, done: (String) ->
 fun WeightScreen(store: Store, toast: (String) -> Unit) {
     store.tick
     var input by remember { mutableStateOf("") }
+    var heightInput by remember {
+        mutableStateOf(store.s.heightCm?.let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() } ?: "")
+    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         SectionCard("Log weight") {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -418,6 +471,30 @@ fun WeightScreen(store: Store, toast: (String) -> Unit) {
                 AccentButton("Save") {
                     val v = input.toDoubleOrNull()
                     if (v == null) toast("Enter a weight") else { store.logWeight(v); input = ""; toast("Weight saved") }
+                }
+            }
+        }
+        SectionCard("Body & BMI") {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = heightInput, onValueChange = { heightInput = it },
+                    placeholder = { Text("Height (cm)") }, singleLine = true, colors = tfColors(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.weight(1f)
+                )
+                AccentButton("Save") { store.setHeight(heightInput.toDoubleOrNull()); toast("Height saved") }
+            }
+            Spacer(Modifier.height(10.dp))
+            val bmi = store.bmi()
+            if (bmi == null) {
+                Text("Add your height and log a weight to see your BMI.", color = Mut, fontSize = 12.sp)
+            } else {
+                val cat = when {
+                    bmi < 18.5 -> "Underweight"; bmi < 25 -> "Normal"; bmi < 30 -> "Overweight"; else -> "Obese"
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    Pill(String.format("%.1f", bmi), "BMI")
+                    Pill(cat, "category")
                 }
             }
         }
@@ -542,8 +619,9 @@ fun GoalsScreen(store: Store, toast: (String) -> Unit) {
             }
         }
         SectionCard("AI model (open)") {
-            Text("Used for photo macros and AI workout routines. Works with any OpenAI-compatible " +
-                "endpoint — OpenRouter or Groq free tiers (free key, no payment), or a local Ollama " +
+            Text("Used for photo macros and AI workout routines. Defaults to Google's Gemma 4 " +
+                "(open model) via the Gemini API's OpenAI-compatible endpoint — paste your free " +
+                "Google AI Studio key below. Also works with OpenRouter/Groq, or a local Ollama " +
                 "server (leave the key blank). Settings stay on this device.", color = Mut, fontSize = 11.sp)
             Spacer(Modifier.height(10.dp))
             FieldLabel("Base URL"); FTF(aiBase) { aiBase = it }

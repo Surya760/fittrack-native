@@ -55,9 +55,11 @@ data class AppState(
     val days: MutableMap<String, DayData> = mutableMapOf(),
     val weights: MutableList<WeightEntry> = mutableListOf(),
     val routines: MutableList<Routine> = mutableListOf(),
-    var aiBase: String = "https://openrouter.ai/api/v1",
+    val recent: MutableList<Food> = mutableListOf(),
+    var heightCm: Double? = null,
+    var aiBase: String = "https://generativelanguage.googleapis.com/v1beta/openai",
     var aiKey: String = "",
-    var aiModel: String = "google/gemma-3-27b-it:free"
+    var aiModel: String = "gemma-4-26b-a4b-it"
 )
 
 object FoodDb {
@@ -129,24 +131,34 @@ class Store(private val ctx: Context) {
 
     fun allFoods(): List<Food> = s.custom + FoodDb.items
 
+    private fun pushRecent(f: Food) {
+        s.recent.removeAll { it.n == f.n }
+        s.recent.add(0, f)
+        while (s.recent.size > 8) s.recent.removeAt(s.recent.size - 1)
+    }
+
     fun addFood(f: Food, qty: Double = 1.0) {
         fun r(v: Int) = Math.round(v * qty).toInt()
         val label = if (qty != 1.0) "${f.n} ×${if (qty % 1.0 == 0.0) qty.toInt().toString() else qty.toString()}" else f.n
         day().log.add(LogItem(label, r(f.cal), r(f.p), r(f.c), r(f.f), currentMeal))
+        pushRecent(f)
         persist()
     }
 
     fun addDetected(d: DetectedFood) {
         day().log.add(LogItem(d.n, d.cal, d.p, d.c, d.f, currentMeal))
+        pushRecent(Food(d.n, d.cal, d.p, d.c, d.f, d.s))
         persist()
     }
 
-    fun removeLog(index: Int) {
+    fun removeLog(index: Int): LogItem? {
         val d = day()
-        if (index in d.log.indices) {
-            d.log.removeAt(index); persist()
-        }
+        return if (index in d.log.indices) {
+            val item = d.log.removeAt(index); persist(); item
+        } else null
     }
+
+    fun readdLog(item: LogItem) { day().log.add(item); persist() }
 
     fun addWater(delta: Int) {
         val d = day(); d.water = (d.water + delta).coerceAtLeast(0); persist()
@@ -189,9 +201,9 @@ class Store(private val ctx: Context) {
     }
 
     fun saveAi(base: String, key: String, model: String) {
-        s.aiBase = base.ifBlank { "https://openrouter.ai/api/v1" }
+        s.aiBase = base.ifBlank { "https://generativelanguage.googleapis.com/v1beta/openai" }
         s.aiKey = key
-        s.aiModel = model.ifBlank { "google/gemma-3-27b-it:free" }
+        s.aiModel = model.ifBlank { "gemma-4-26b-a4b-it" }
         persist()
     }
 
@@ -199,6 +211,38 @@ class Store(private val ctx: Context) {
         var cal = 0; var p = 0; var c = 0; var f = 0
         day().log.forEach { cal += it.cal; p += it.p; c += it.c; f += it.f }
         return intArrayOf(cal, p, c, f)
+    }
+
+    fun setHeight(cm: Double?) { s.heightCm = cm; persist() }
+
+    fun bmi(): Double? {
+        val h = s.heightCm ?: return null
+        val w = s.weights.lastOrNull()?.kg ?: return null
+        if (h <= 0) return null
+        val m = h / 100.0
+        return w / (m * m)
+    }
+
+    /** Consecutive days (ending today, or yesterday if today isn't logged yet) with at least one logged food. */
+    fun streak(): Int {
+        val startOffset = if (s.days[today()]?.log?.isNotEmpty() == true) 0L else 1L
+        var count = 0
+        var d = LocalDate.now().minusDays(startOffset)
+        while (s.days[d.toString()]?.log?.isNotEmpty() == true) {
+            count++; d = d.minusDays(1)
+        }
+        return count
+    }
+
+    /** Calories per day for the last 7 days (oldest first), with a one-letter weekday label. */
+    fun last7Calories(): List<Pair<String, Int>> {
+        val out = ArrayList<Pair<String, Int>>()
+        for (i in 6 downTo 0) {
+            val day = LocalDate.now().minusDays(i.toLong())
+            val cal = s.days[day.toString()]?.log?.sumOf { it.cal } ?: 0
+            out.add(day.dayOfWeek.name.take(1) to cal)
+        }
+        return out
     }
 
     var currentMeal: String = "Breakfast"
