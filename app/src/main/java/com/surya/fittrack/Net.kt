@@ -15,8 +15,10 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.JsonArrayBuilder
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -128,6 +130,89 @@ object Net {
                 parseFoodJson(out.toString())
             }
         }
+
+    private const val ROUTINE_SCHEMA =
+        "{\"name\":string,\"days\":[{\"label\":string,\"exercises\":" +
+            "[{\"name\":string,\"sets\":number,\"reps\":string,\"notes\":string}]}]}"
+
+    /** Generate a routine from a free-text requirement. */
+    suspend fun buildRoutine(requirement: String, apiKey: String, model: String): Routine? {
+        val prompt = "Create a workout routine for this requirement: $requirement. " +
+            "Reply ONLY with JSON, no prose: $ROUTINE_SCHEMA. " +
+            "Keep it realistic and concise, 3-6 exercises per day, use the number of days the user asked for."
+        val txt = generate(apiKey, model) { add(buildJsonObject { put("text", prompt) }) }
+        return parseRoutine(txt)
+    }
+
+    /** Extract a routine from a photo/screenshot of a workout plan. */
+    suspend fun extractRoutineFromImageUri(ctx: Context, uri: Uri, apiKey: String, model: String): Routine? =
+        withContext(Dispatchers.IO) {
+            val mime = (ctx.contentResolver.getType(uri) ?: "image/jpeg").let {
+                if (it.startsWith("image/")) it else "image/jpeg"
+            }
+            val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: throw RuntimeException("Couldn't read the selected image")
+            val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+            val prompt = "This image shows a workout plan or routine. Extract it faithfully as JSON, " +
+                "no prose: $ROUTINE_SCHEMA."
+            val txt = generate(apiKey, model) {
+                add(buildJsonObject { put("text", prompt) })
+                add(buildJsonObject {
+                    put("inline_data", buildJsonObject { put("mime_type", mime); put("data", b64) })
+                })
+            }
+            parseRoutine(txt)
+        }
+
+    private suspend fun generate(apiKey: String, model: String, parts: JsonArrayBuilder.() -> Unit): String =
+        withContext(Dispatchers.IO) {
+            val body = buildJsonObject {
+                put("contents", buildJsonArray {
+                    add(buildJsonObject { put("parts", buildJsonArray(parts)) })
+                })
+            }.toString()
+            val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
+            val req = Request.Builder().url(url)
+                .post(body.toRequestBody("application/json".toMediaType())).build()
+            client.newCall(req).execute().use { resp ->
+                val text = resp.body?.string() ?: ""
+                if (!resp.isSuccessful) throw RuntimeException("HTTP ${resp.code}: ${text.take(140)}")
+                val root = json.parseToJsonElement(text).jsonObject
+                val rparts = root["candidates"]?.jsonArray?.firstOrNull()
+                    ?.jsonObject?.get("content")?.jsonObject?.get("parts")?.jsonArray
+                val out = StringBuilder()
+                rparts?.forEach { out.append(it.jsonObject["text"]?.jsonPrimitive?.contentOrNull ?: "") }
+                out.toString()
+            }
+        }
+
+    private fun parseRoutine(txt: String): Routine? {
+        var s = txt.replace("```json", "", ignoreCase = true).replace("```", "").trim()
+        val a = s.indexOf('{'); val b = s.lastIndexOf('}')
+        if (a >= 0 && b > a) s = s.substring(a, b + 1)
+        return try {
+            val o = json.parseToJsonElement(s).jsonObject
+            val name = o["name"]?.jsonPrimitive?.contentOrNull?.ifBlank { null } ?: "Routine"
+            val days = o["days"]?.jsonArray?.map { dEl ->
+                val d = dEl.jsonObject
+                val label = d["label"]?.jsonPrimitive?.contentOrNull ?: "Day"
+                val ex = d["exercises"]?.jsonArray?.map { eEl ->
+                    val e = eEl.jsonObject
+                    Exercise(
+                        e["name"]?.jsonPrimitive?.contentOrNull ?: "Exercise",
+                        e["sets"]?.jsonPrimitive?.intOrNull
+                            ?: e["sets"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 3,
+                        e["reps"]?.jsonPrimitive?.contentOrNull ?: "10",
+                        e["notes"]?.jsonPrimitive?.contentOrNull ?: ""
+                    )
+                }?.toMutableList() ?: mutableListOf()
+                WorkoutDay(label, ex)
+            }?.toMutableList() ?: mutableListOf()
+            if (days.isEmpty()) null else Routine(name, days)
+        } catch (e: Exception) {
+            null
+        }
+    }
 
     private fun parseFoodJson(txt: String): List<DetectedFood> {
         var s = txt.replace("```json", "", ignoreCase = true).replace("```", "").trim()

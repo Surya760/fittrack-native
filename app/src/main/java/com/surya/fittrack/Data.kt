@@ -40,11 +40,21 @@ data class Goals(
 )
 
 @Serializable
+data class Exercise(val name: String, val sets: Int = 3, val reps: String = "10", val notes: String = "")
+
+@Serializable
+data class WorkoutDay(val label: String, val exercises: MutableList<Exercise> = mutableListOf())
+
+@Serializable
+data class Routine(val name: String, val days: MutableList<WorkoutDay> = mutableListOf())
+
+@Serializable
 data class AppState(
     val goals: Goals = Goals(),
     val custom: MutableList<Food> = mutableListOf(),
     val days: MutableMap<String, DayData> = mutableMapOf(),
     val weights: MutableList<WeightEntry> = mutableListOf(),
+    val routines: MutableList<Routine> = mutableListOf(),
     var gemKey: String = "",
     var gemModel: String = "gemini-2.0-flash"
 )
@@ -151,6 +161,9 @@ class Store(private val ctx: Context) {
 
     fun addCustom(f: Food) { s.custom.add(f); persist() }
     fun removeCustom(index: Int) { if (index in s.custom.indices) { s.custom.removeAt(index); persist() } }
+
+    fun addRoutine(r: Routine) { s.routines.add(0, r); persist() }
+    fun removeRoutine(index: Int) { if (index in s.routines.indices) { s.routines.removeAt(index); persist() } }
 
     fun saveGoals(g: Goals) {
         s.goals.cal = g.cal; s.goals.p = g.p; s.goals.c = g.c; s.goals.f = g.f; s.goals.wGoal = g.wGoal

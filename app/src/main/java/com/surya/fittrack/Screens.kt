@@ -37,6 +37,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -218,9 +219,6 @@ fun HomeScreen(store: Store, toast: (String) -> Unit) {
     val g = store.s.goals
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-        Text("FitTrack", color = Txt, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(14.dp))
-
         SectionCard("Today") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 MacroRing(totals[0], g.cal)
@@ -409,8 +407,6 @@ fun WeightScreen(store: Store, toast: (String) -> Unit) {
     store.tick
     var input by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-        Text("Weight", color = Txt, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(14.dp))
         SectionCard("Log weight") {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
@@ -466,8 +462,6 @@ fun FoodsScreen(store: Store, toast: (String) -> Unit) {
     var c by remember { mutableStateOf("") }
     var f by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-        Text("Foods", color = Txt, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(14.dp))
         SectionCard("Add a custom food") {
             FieldLabel("Name"); FTF(name) { name = it }
             Spacer(Modifier.height(10.dp))
@@ -527,8 +521,6 @@ fun GoalsScreen(store: Store, toast: (String) -> Unit) {
     var key by remember { mutableStateOf(store.s.gemKey) }
     var model by remember { mutableStateOf(store.s.gemModel) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-        Text("Goals", color = Txt, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(14.dp))
         SectionCard("Daily goals") {
             FieldLabel("Calorie target"); FTF(cal, KeyboardType.Number) { cal = it }
             Spacer(Modifier.height(10.dp))
@@ -558,6 +550,145 @@ fun GoalsScreen(store: Store, toast: (String) -> Unit) {
             FieldLabel("Model"); FTF(model) { model = it }
             Spacer(Modifier.height(12.dp))
             AccentButton("Save key") { store.saveGemini(key.trim(), model.trim()); toast(if (key.isBlank()) "Key cleared" else "Gemini key saved") }
+        }
+    }
+}
+
+@Composable
+fun WorkoutScreen(store: Store, toast: (String) -> Unit) {
+    store.tick
+    val scope = rememberCoroutineScope()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+
+    var requirement by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var manualName by remember { mutableStateOf("") }
+    var exName by remember { mutableStateOf("") }
+    var exSets by remember { mutableStateOf("") }
+    var exReps by remember { mutableStateOf("") }
+    val manualEx = remember { mutableStateListOf<Exercise>() }
+
+    val planFile = remember { File(ctx.cacheDir, "images").apply { mkdirs() }.let { File(it, "plan.jpg") } }
+    val planUri = remember { FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", planFile) }
+
+    fun handleRoutine(block: suspend () -> Routine?) {
+        if (store.s.gemKey.isBlank()) { toast("Add your Gemini key under Goals first"); return }
+        busy = true
+        scope.launch {
+            try {
+                val r = block()
+                if (r == null) toast("Couldn't read a routine — try again")
+                else { store.addRoutine(r); toast("Saved: ${r.name}") }
+            } catch (e: Exception) {
+                toast("Failed: ${e.message}")
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    val pickPlan = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) handleRoutine { Net.extractRoutineFromImageUri(ctx, uri, store.s.gemKey, store.s.gemModel) }
+    }
+    val scanPlan = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        if (ok) handleRoutine {
+            Net.extractRoutineFromImageUri(ctx, android.net.Uri.fromFile(planFile), store.s.gemKey, store.s.gemModel)
+        }
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+
+        SectionCard(if (busy) "Build with AI  •  working…" else "Build with AI") {
+            Text("Describe what you want and let Gemini draft a routine.", color = Mut, fontSize = 12.sp)
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = requirement, onValueChange = { requirement = it },
+                placeholder = { Text("e.g. 4-day push/pull/legs for muscle gain, gym, intermediate") },
+                colors = tfColors(), minLines = 2, modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(12.dp))
+            AccentButton(if (busy) "Working…" else "Generate routine") {
+                if (requirement.isBlank()) toast("Describe what you want first")
+                else handleRoutine { Net.buildRoutine(requirement, store.s.gemKey, store.s.gemModel) }
+            }
+        }
+
+        SectionCard("From an image") {
+            Text("Have a plan as a photo or screenshot? Extract it into an editable routine.", color = Mut, fontSize = 12.sp)
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlineButton("🖼️ Upload", Modifier.weight(1f)) {
+                    if (store.s.gemKey.isBlank()) toast("Add your Gemini key under Goals first")
+                    else pickPlan.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                }
+                OutlineButton("📷 Scan", Modifier.weight(1f)) {
+                    if (store.s.gemKey.isBlank()) toast("Add your Gemini key under Goals first")
+                    else try { scanPlan.launch(planUri) } catch (e: Exception) { toast("Camera unavailable") }
+                }
+            }
+        }
+
+        SectionCard("Create manually") {
+            FieldLabel("Routine name"); FTF(manualName) { manualName = it }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+                Column(Modifier.weight(2f)) { FieldLabel("Exercise"); FTF(exName) { exName = it } }
+                Column(Modifier.weight(1f)) { FieldLabel("Sets"); FTF(exSets, KeyboardType.Number) { exSets = it } }
+                Column(Modifier.weight(1f)) { FieldLabel("Reps"); FTF(exReps) { exReps = it } }
+            }
+            Spacer(Modifier.height(8.dp))
+            OutlineButton("+ Add exercise") {
+                if (exName.isBlank()) toast("Enter an exercise name")
+                else {
+                    manualEx.add(Exercise(exName.trim(), exSets.toIntOrNull() ?: 3, exReps.ifBlank { "10" }))
+                    exName = ""; exSets = ""; exReps = ""
+                }
+            }
+            manualEx.forEachIndexed { i, e ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("• ${e.name} — ${e.sets}×${e.reps}", color = Txt, fontSize = 13.sp)
+                    Text("✕", color = Mut, fontSize = 15.sp, modifier = Modifier.padding(4.dp).clickable { manualEx.removeAt(i) })
+                }
+            }
+            if (manualEx.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                AccentButton("Save routine") {
+                    val nm = manualName.ifBlank { "My routine" }
+                    store.addRoutine(Routine(nm, mutableListOf(WorkoutDay("Routine", manualEx.toMutableList()))))
+                    manualName = ""; manualEx.clear(); toast("Routine saved")
+                }
+            }
+        }
+
+        SectionCard("My routines") {
+            if (store.s.routines.isEmpty()) {
+                Text("No routines yet — build one above.", color = Mut, fontSize = 13.sp)
+            } else {
+                store.s.routines.forEachIndexed { i, r ->
+                    if (i > 0) Spacer(Modifier.height(6.dp))
+                    Card(colors = CardDefaults.cardColors(containerColor = Panel2), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(12.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Text(r.name, color = Accent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f))
+                                Text("✕", color = Mut, fontSize = 16.sp,
+                                    modifier = Modifier.padding(4.dp).clickable { store.removeRoutine(i) })
+                            }
+                            r.days.forEach { d ->
+                                Spacer(Modifier.height(8.dp))
+                                Text(d.label, color = Txt, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                d.exercises.forEach { e ->
+                                    val extra = if (e.notes.isNotBlank()) " — ${e.notes}" else ""
+                                    Text("•  ${e.name}  ·  ${e.sets}×${e.reps}$extra", color = Mut, fontSize = 12.sp,
+                                        modifier = Modifier.padding(top = 2.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

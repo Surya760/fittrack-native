@@ -11,7 +11,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.MonitorWeight
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -21,6 +24,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -32,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.launch
 
 val Accent = Color(0xFF3DDC97)
@@ -70,6 +75,7 @@ class MainActivity : ComponentActivity() {
 
 private data class Tab(val label: String, val icon: ImageVector)
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun App(store: Store) {
     var tab by remember { mutableIntStateOf(0) }
@@ -79,14 +85,23 @@ fun App(store: Store) {
 
     val tabs = listOf(
         Tab("Home", Icons.Filled.Home),
-        Tab("Weight", Icons.Filled.FitnessCenter),
+        Tab("Workout", Icons.Filled.FitnessCenter),
         Tab("Foods", Icons.Filled.Add),
+        Tab("Weight", Icons.Filled.MonitorWeight),
         Tab("Goals", Icons.Filled.Settings)
     )
 
     Scaffold(
         containerColor = Bg,
         snackbarHost = { SnackbarHost(snackbar) },
+        topBar = {
+            CenterAlignedTopAppBar(
+                title = { Text(tabs[tab].label, fontWeight = FontWeight.Bold) },
+                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                    containerColor = Panel, titleContentColor = Txt
+                )
+            )
+        },
         bottomBar = {
             NavigationBar(containerColor = Panel) {
                 tabs.forEachIndexed { i, t ->
@@ -110,8 +125,9 @@ fun App(store: Store) {
         Box(Modifier.fillMaxSize().padding(pad)) {
             when (tab) {
                 0 -> HomeScreen(store, toast)
-                1 -> WeightScreen(store, toast)
+                1 -> WorkoutScreen(store, toast)
                 2 -> FoodsScreen(store, toast)
+                3 -> WeightScreen(store, toast)
                 else -> GoalsScreen(store, toast)
             }
         }
