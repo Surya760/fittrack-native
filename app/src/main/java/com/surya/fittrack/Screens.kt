@@ -2,7 +2,10 @@
 
 package com.surya.fittrack
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -24,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -36,10 +40,18 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -57,7 +69,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.max
@@ -384,22 +398,43 @@ fun HomeScreen(store: Store, toast: (String) -> Unit, showUndo: (String, () -> U
             } else {
                 log.forEachIndexed { i, x ->
                     HorizontalDivider(color = Line)
-                    Row(
-                        Modifier.fillMaxWidth().padding(vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(x.n, color = Txt, fontSize = 14.sp)
-                            Text("${x.meal} · ${x.cal} kcal · P${x.p} C${x.c} F${x.f}", color = Mut, fontSize = 12.sp)
+                    key(x) {
+                        val dismiss = rememberSwipeToDismissBoxState(
+                            confirmValueChange = { v ->
+                                if (v != SwipeToDismissBoxValue.Settled) {
+                                    val removed = store.removeLog(i)
+                                    if (removed != null) showUndo("Removed ${removed.n}") { store.readdLog(removed) }
+                                    true
+                                } else false
+                            }
+                        )
+                        SwipeToDismissBox(
+                            state = dismiss,
+                            backgroundContent = {
+                                Box(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+                                    Text("Delete", color = Bad, fontSize = 13.sp,
+                                        modifier = Modifier.align(Alignment.CenterEnd))
+                                }
+                            }
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth().background(Panel).padding(vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(x.n, color = Txt, fontSize = 14.sp)
+                                    Text("${x.meal} · ${x.cal} kcal · P${x.p} C${x.c} F${x.f}", color = Mut, fontSize = 12.sp)
+                                }
+                                Text("✕", color = Mut, fontSize = 16.sp, modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .padding(8.dp)
+                                    .clickable {
+                                        val removed = store.removeLog(i)
+                                        if (removed != null) showUndo("Removed ${removed.n}") { store.readdLog(removed) }
+                                    })
+                            }
                         }
-                        Text("✕", color = Mut, fontSize = 16.sp, modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .padding(8.dp)
-                            .clickable {
-                                val removed = store.removeLog(i)
-                                if (removed != null) showUndo("Removed ${removed.n}") { store.readdLog(removed) }
-                            })
                     }
                 }
             }
@@ -632,6 +667,37 @@ fun GoalsScreen(store: Store, toast: (String) -> Unit) {
             Spacer(Modifier.height(12.dp))
             AccentButton("Save") { store.saveAi(aiBase.trim(), key.trim(), model.trim()); toast("AI settings saved") }
         }
+
+        SectionCard("Daily reminder") {
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            var on by remember { mutableStateOf(store.s.reminderOn) }
+            var hour by remember { mutableStateOf(store.s.reminderHour.toString()) }
+            val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+                val h = hour.toIntOrNull()?.coerceIn(0, 23) ?: 20
+                if (granted) { Reminder.schedule(ctx, h); toast("Reminder set for $h:00") }
+                else { on = false; store.saveReminder(false, h); toast("Notifications permission denied") }
+            }
+            Text("A daily nudge to log your meals.", color = Mut, fontSize = 11.sp)
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("Enable reminder", color = Txt, fontSize = 14.sp)
+                Switch(checked = on, onCheckedChange = { on = it })
+            }
+            Spacer(Modifier.height(10.dp))
+            FieldLabel("Hour (0–23)"); FTF(hour, KeyboardType.Number) { hour = it }
+            Spacer(Modifier.height(12.dp))
+            AccentButton("Save reminder") {
+                val h = hour.toIntOrNull()?.coerceIn(0, 23) ?: 20
+                store.saveReminder(on, h)
+                if (on) {
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                        ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                        permLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else { Reminder.schedule(ctx, h); toast("Reminder set for $h:00") }
+                } else { Reminder.cancel(ctx); toast("Reminder off") }
+            }
+        }
     }
 }
 
@@ -648,6 +714,7 @@ fun WorkoutScreen(store: Store, toast: (String) -> Unit) {
     var exSets by remember { mutableStateOf("") }
     var exReps by remember { mutableStateOf("") }
     val manualEx = remember { mutableStateListOf<Exercise>() }
+    var session by remember { mutableStateOf<Pair<Int, Int>?>(null) }
 
     val planFile = remember { File(ctx.cacheDir, "images").apply { mkdirs() }.let { File(it, "plan.jpg") } }
     val planUri = remember { FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", planFile) }
@@ -675,6 +742,12 @@ fun WorkoutScreen(store: Store, toast: (String) -> Unit) {
         if (ok) handleRoutine {
             Net.extractRoutineFromImageUri(ctx, android.net.Uri.fromFile(planFile), store.s.aiBase, store.s.aiKey, store.s.aiModel)
         }
+    }
+
+    val sess = session
+    if (sess != null) {
+        SessionView(store, sess.first, sess.second, toast) { session = null }
+        return
     }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
@@ -748,7 +821,7 @@ fun WorkoutScreen(store: Store, toast: (String) -> Unit) {
             } else {
                 store.s.routines.forEachIndexed { i, r ->
                     if (i > 0) Spacer(Modifier.height(8.dp))
-                    RoutineCard(store, i, r)
+                    RoutineCard(store, i, r) { di -> session = i to di }
                 }
             }
         }
@@ -756,7 +829,7 @@ fun WorkoutScreen(store: Store, toast: (String) -> Unit) {
 }
 
 @Composable
-private fun RoutineCard(store: Store, i: Int, r: Routine) {
+private fun RoutineCard(store: Store, i: Int, r: Routine, onStartDay: (Int) -> Unit) {
     var editing by remember(i) { mutableStateOf(false) }
     var nameField by remember(i, r.name) { mutableStateOf(r.name) }
     var newDay by remember(i) { mutableStateOf("") }
@@ -788,6 +861,8 @@ private fun RoutineCard(store: Store, i: Int, r: Routine) {
                         modifier = Modifier.weight(1f))
                     if (editing) Text("remove day", color = Bad, fontSize = 11.sp,
                         modifier = Modifier.clickable { store.removeDay(i, d) })
+                    else if (day.exercises.isNotEmpty()) Text("▶ Start", color = Accent2, fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { onStartDay(d) })
                 }
                 day.exercises.forEachIndexed { e, ex ->
                     Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.SpaceBetween,
@@ -809,6 +884,75 @@ private fun RoutineCard(store: Store, i: Int, r: Routine) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SessionView(store: Store, ri: Int, di: Int, toast: (String) -> Unit, onFinish: () -> Unit) {
+    val routine = store.s.routines.getOrNull(ri)
+    val day = routine?.days?.getOrNull(di)
+    if (routine == null || day == null) { onFinish(); return }
+
+    val checked = remember(ri, di) { mutableStateMapOf<String, Boolean>() }
+    var rest by remember { mutableIntStateOf(0) }
+    LaunchedEffect(rest) {
+        if (rest > 0) {
+            delay(1000)
+            rest -= 1
+            if (rest == 0) toast("Rest over 💪")
+        }
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(routine.name, color = Accent, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text(day.label, color = Mut, fontSize = 12.sp)
+            }
+            AccentButton("Finish") { onFinish() }
+        }
+        Spacer(Modifier.height(14.dp))
+
+        SectionCard("Rest timer") {
+            if (rest > 0) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("$rest s", color = Accent, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+                    OutlineButton("Stop") { rest = 0 }
+                }
+            } else {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(60, 90, 120).forEach { secs ->
+                        OutlineButton("${secs}s", Modifier.weight(1f)) { rest = secs }
+                    }
+                }
+            }
+        }
+
+        day.exercises.forEachIndexed { ei, ex ->
+            SectionCard("${ex.name} · ${ex.sets}×${ex.reps}") {
+                if (ex.notes.isNotBlank()) {
+                    Text(ex.notes, color = Mut, fontSize = 11.sp)
+                    Spacer(Modifier.height(8.dp))
+                }
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (si in 0 until ex.sets) {
+                        val keyStr = "$ei-$si"
+                        val done = checked[keyStr] == true
+                        Box(Modifier.size(40.dp).clip(CircleShape)
+                            .background(if (done) Accent else Panel2)
+                            .clickable { checked[keyStr] = !done },
+                            contentAlignment = Alignment.Center) {
+                            Text("${si + 1}", color = if (done) Color(0xFF06251A) else Mut,
+                                fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
     }
 }
 

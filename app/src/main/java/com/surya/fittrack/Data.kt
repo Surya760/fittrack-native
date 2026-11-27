@@ -57,6 +57,8 @@ data class AppState(
     val routines: MutableList<Routine> = mutableListOf(),
     val recent: MutableList<Food> = mutableListOf(),
     var heightCm: Double? = null,
+    var reminderOn: Boolean = false,
+    var reminderHour: Int = 20,
     var aiBase: String = "https://generativelanguage.googleapis.com/v1beta/openai",
     var aiKey: String = "",
     var aiModel: String = "gemma-4-26b-a4b-it"
@@ -214,6 +216,8 @@ class Store(private val ctx: Context) {
     }
 
     fun setHeight(cm: Double?) { s.heightCm = cm; persist() }
+
+    fun saveReminder(on: Boolean, hour: Int) { s.reminderOn = on; s.reminderHour = hour.coerceIn(0, 23); persist() }
 
     fun bmi(): Double? {
         val h = s.heightCm ?: return null
