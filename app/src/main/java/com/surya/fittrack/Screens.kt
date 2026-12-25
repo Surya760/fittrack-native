@@ -515,8 +515,8 @@ fun WorkoutScreen(store: Store, toast: (String) -> Unit) {
             }
 
             val routine = store.s.routines.firstOrNull()
-            val dayIdx = 0
             if (routine != null && routine.days.isNotEmpty()) {
+                val dayIdx = if (routine.rotation) routine.rotIdx.coerceIn(0, routine.days.size - 1) else 0
                 val d = routine.days[dayIdx]
                 val done = d.exercises.indices.count { exDone["$dayIdx-$it"] == true }
                 Sec(null, Card) {
@@ -556,6 +556,18 @@ fun WorkoutScreen(store: Store, toast: (String) -> Unit) {
 
             Sec("Post-workout stretches", TBlue, Blue) {
                 post.forEachIndexed { i, s -> CheckRow(s, postDone[i]) { postDone[i] = !postDone[i] } }
+            }
+
+            if (store.s.workoutLogs.isNotEmpty()) {
+                Sec("Recent sessions", Card) {
+                    store.s.workoutLogs.take(5).forEach { log ->
+                        val vol = log.entries.values.flatten().sumOf { it.w * it.reps }.toInt()
+                        Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("${log.date} · ${log.day}", color = Txt, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                            Text("${log.entries.size} ex · ${"%,d".format(vol)} kg", color = Mut, fontSize = 11.sp)
+                        }
+                    }
+                }
             }
 
             if (showPlan) PlanManager(store, toast) { di -> session = 0 to di }
@@ -709,21 +721,62 @@ private fun RoutineCard(store: Store, i: Int, r: Routine, onStartDay: (Int) -> U
     }
 }
 
+private fun fmt(d: Double) = if (d % 1.0 == 0.0) d.toInt().toString() else d.toString()
+
 @Composable
 private fun SessionView(store: Store, ri: Int, di: Int, toast: (String) -> Unit, onFinish: () -> Unit) {
     val routine = store.s.routines.getOrNull(ri)
     val day = routine?.days?.getOrNull(di)
     if (routine == null || day == null) { onFinish(); return }
-    val checked = remember(ri, di) { mutableStateMapOf<String, Boolean>() }
+    val wMap = remember(ri, di) { mutableStateMapOf<String, String>() }
+    val rMap = remember(ri, di) { mutableStateMapOf<String, String>() }
     var rest by remember { mutableIntStateOf(0) }
     androidx.compose.runtime.LaunchedEffect(rest) { if (rest > 0) { kotlinx.coroutines.delay(1000); rest -= 1; if (rest == 0) toast("Rest over 💪") } }
+    androidx.compose.runtime.LaunchedEffect(ri, di) {
+        day.exercises.forEachIndexed { ei, ex ->
+            val last = store.lastSets(ex.name)
+            for (si in 0 until ex.sets) {
+                val k = "$ei-$si"
+                if (!wMap.containsKey(k)) {
+                    wMap[k] = last?.getOrNull(si)?.w?.takeIf { it > 0 }?.let { fmt(it) } ?: ""
+                    rMap[k] = last?.getOrNull(si)?.reps?.takeIf { it > 0 }?.toString() ?: ""
+                }
+            }
+        }
+    }
+    fun volume(): Int {
+        var v = 0.0
+        wMap.keys.forEach { k -> v += (wMap[k]?.toDoubleOrNull() ?: 0.0) * (rMap[k]?.toIntOrNull() ?: 0) }
+        return v.toInt()
+    }
+    fun finish() {
+        val entries = mutableMapOf<String, MutableList<SetLog>>()
+        val prs = mutableListOf<String>()
+        day.exercises.forEachIndexed { ei, ex ->
+            val list = mutableListOf<SetLog>()
+            var best = 0.0
+            for (si in 0 until ex.sets) {
+                val k = "$ei-$si"; val w = wMap[k]?.toDoubleOrNull() ?: 0.0; val r = rMap[k]?.toIntOrNull() ?: 0
+                if (r > 0) { list.add(SetLog(w, r)); best = maxOf(best, w * (1 + r / 30.0)) }
+            }
+            if (list.isNotEmpty()) {
+                entries[ex.name] = list
+                val prev = store.est1rm(ex.name)
+                if (best > 0 && (prev == null || best > prev + 0.01)) prs.add(ex.name)
+            }
+        }
+        store.logSession(routine.name, day.label, entries)
+        store.advanceRotation(ri, di)
+        toast(if (prs.isEmpty()) "Session saved" else "Saved · PR: ${prs.joinToString(", ")}")
+        onFinish()
+    }
     Screen {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(routine.name, color = Accent, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Text(day.label, color = Mut, fontSize = 12.sp)
+                Text("${day.label} · volume ${"%,d".format(volume())} kg", color = Mut, fontSize = 12.sp)
             }
-            FilledBtn("Finish", Modifier.width(90.dp)) { onFinish() }
+            FilledBtn("Finish", Modifier.width(90.dp)) { finish() }
         }
         Sec("Rest timer", TAmber, Amber) {
             if (rest > 0) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -734,11 +787,17 @@ private fun SessionView(store: Store, ri: Int, di: Int, toast: (String) -> Unit,
         }
         day.exercises.forEachIndexed { ei, ex ->
             Sec("${ex.name} · ${ex.sets}×${ex.reps}", Card) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (si in 0 until ex.sets) {
-                        val k = "$ei-$si"; val on = checked[k] == true
-                        Box(Modifier.size(38.dp).clip(CircleShape).background(if (on) Accent else Soft).clickable { checked[k] = !on },
-                            contentAlignment = Alignment.Center) { Text("${si + 1}", color = if (on) Color.White else Mut, fontSize = 13.sp) }
+                val e1 = store.est1rm(ex.name)
+                if (e1 != null) Text("Best ~1RM ${fmt((e1 * 10).toInt() / 10.0)} kg", color = Mut, fontSize = 11.sp)
+                for (si in 0 until ex.sets) {
+                    val k = "$ei-$si"
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Set ${si + 1}", color = Mut, fontSize = 12.sp, modifier = Modifier.width(44.dp))
+                        OutlinedTextField(wMap[k] ?: "", { wMap[k] = it }, placeholder = { Text("kg") }, singleLine = true,
+                            colors = tf(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
+                        OutlinedTextField(rMap[k] ?: "", { rMap[k] = it }, placeholder = { Text("reps") }, singleLine = true,
+                            colors = tf(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
                     }
                 }
             }

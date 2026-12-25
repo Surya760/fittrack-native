@@ -349,6 +349,11 @@ class Store(private val ctx: Context) {
     /** Heaviest single set ever logged for an exercise. */
     fun prWeight(ex: String): Double? =
         s.workoutLogs.flatMap { it.entries[ex] ?: emptyList() }.maxOfOrNull { it.w }
+
+    fun advanceRotation(ri: Int, di: Int) {
+        val r = s.routines.getOrNull(ri) ?: return
+        if (r.rotation && r.days.isNotEmpty()) { r.rotIdx = (di + 1) % r.days.size; persist() }
+    }
     fun removeRoutine(index: Int) { if (index in s.routines.indices) { s.routines.removeAt(index); persist() } }
     fun renameRoutine(i: Int, name: String) {
         if (i in s.routines.indices) { s.routines[i] = s.routines[i].copy(name = name.ifBlank { "Routine" }); persist() }
