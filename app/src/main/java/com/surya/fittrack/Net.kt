@@ -85,18 +85,22 @@ object Net {
             "Reply ONLY with a JSON array, no prose, each element: " +
             "{\"name\":string,\"calories\":number,\"protein_g\":number,\"carbs_g\":number,\"fat_g\":number,\"serving\":string}."
 
-    suspend fun analyzePhoto(file: File, base: String, apiKey: String, model: String): List<DetectedFood> =
-        analyzeBytes(file.readBytes(), "image/jpeg", base, apiKey, model)
+    suspend fun analyzePhoto(file: File, base: String, apiKey: String, model: String, hint: String = ""): List<DetectedFood> =
+        analyzeBytes(file.readBytes(), "image/jpeg", base, apiKey, model, hint)
 
     /** Analyse an image the user picked from the gallery (content Uri). */
-    suspend fun analyzeImageUri(ctx: Context, uri: Uri, base: String, apiKey: String, model: String): List<DetectedFood> =
+    suspend fun analyzeImageUri(ctx: Context, uri: Uri, base: String, apiKey: String, model: String, hint: String = ""): List<DetectedFood> =
         withContext(Dispatchers.IO) {
             val (bytes, mime) = readImage(ctx, uri)
-            analyzeBytes(bytes, mime, base, apiKey, model)
+            analyzeBytes(bytes, mime, base, apiKey, model, hint)
         }
 
-    private suspend fun analyzeBytes(bytes: ByteArray, mime: String, base: String, apiKey: String, model: String): List<DetectedFood> =
-        parseFoodJson(chatVision(base, apiKey, model, FOOD_PROMPT, bytes, mime))
+    private suspend fun analyzeBytes(bytes: ByteArray, mime: String, base: String, apiKey: String, model: String, hint: String): List<DetectedFood> {
+        val prompt = if (hint.isBlank()) FOOD_PROMPT
+            else "$FOOD_PROMPT The user says the detection was wrong and the food actually is: \"$hint\". " +
+                "Trust this correction, identify accordingly and estimate the macros for the portion visible."
+        return parseFoodJson(chatVision(base, apiKey, model, prompt, bytes, mime))
+    }
 
     private fun readImage(ctx: Context, uri: Uri): Pair<ByteArray, String> {
         val mime = (ctx.contentResolver.getType(uri) ?: "image/jpeg").let {

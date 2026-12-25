@@ -5,6 +5,10 @@ package com.surya.fittrack
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.Build
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -46,6 +50,7 @@ import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -181,6 +186,7 @@ fun HomeScreen(store: Store, toast: (String) -> Unit, showUndo: (String, () -> U
     var detectedTitle by remember { mutableStateOf("") }
     var detected by remember { mutableStateOf<List<DetectedFood>>(emptyList()) }
     var pendingMode by remember { mutableStateOf("") }
+    var reanalyze by remember { mutableStateOf<(suspend (String) -> List<DetectedFood>)?>(null) }
 
     val photoFile = remember { File(ctx.cacheDir, "images").apply { mkdirs() }.let { File(it, "capture.jpg") } }
     val photoUri = remember {
@@ -190,6 +196,7 @@ fun HomeScreen(store: Store, toast: (String) -> Unit, showUndo: (String, () -> U
     val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         if (!ok) return@rememberLauncherForActivityResult
         if (pendingMode == "barcode") {
+            reanalyze = null
             detectedTitle = "Reading barcode…"; detected = emptyList()
             scope.launch {
                 val code = Net.scanBarcode(photoFile)
@@ -199,6 +206,7 @@ fun HomeScreen(store: Store, toast: (String) -> Unit, showUndo: (String, () -> U
                 else { detectedTitle = "Scanned product"; detected = listOf(food) }
             }
         } else {
+            reanalyze = { hint -> Net.analyzePhoto(photoFile, store.s.aiBase, store.s.aiKey, store.s.aiModel, hint) }
             detectedTitle = "Analysing photo…"; detected = emptyList()
             scope.launch {
                 try {
@@ -215,6 +223,7 @@ fun HomeScreen(store: Store, toast: (String) -> Unit, showUndo: (String, () -> U
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         if (store.s.aiKey.isBlank()) { toast("Set your AI model under Goals first"); return@rememberLauncherForActivityResult }
+        reanalyze = { hint -> Net.analyzeImageUri(ctx, uri, store.s.aiBase, store.s.aiKey, store.s.aiModel, hint) }
         detectedTitle = "Analysing image…"; detected = emptyList()
         scope.launch {
             try {
@@ -258,6 +267,8 @@ fun HomeScreen(store: Store, toast: (String) -> Unit, showUndo: (String, () -> U
                 Pill("${store.day().water}", "water")
             }
         }
+
+        StepsCard(store, toast)
 
         SectionCard("Water") {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -350,7 +361,19 @@ fun HomeScreen(store: Store, toast: (String) -> Unit, showUndo: (String, () -> U
                 DetectedCard(detectedTitle, detected,
                     onAdd = { store.addDetected(it); toast("${it.n} added") },
                     onAddAll = { detected.forEach { store.addDetected(it) }; detected = emptyList(); detectedTitle = "" },
-                    onDismiss = { detected = emptyList(); detectedTitle = "" })
+                    onDismiss = { detected = emptyList(); detectedTitle = "" },
+                    onRecheck = reanalyze?.let { re ->
+                        { hint ->
+                            detectedTitle = "Re-checking…"; detected = emptyList()
+                            scope.launch {
+                                try {
+                                    val items = re(hint)
+                                    if (items.isEmpty()) { toast("Still nothing — try describing it differently"); detectedTitle = "" }
+                                    else { detectedTitle = "Re-checked"; detected = items }
+                                } catch (e: Exception) { toast("Re-check failed: ${e.message}"); detectedTitle = "" }
+                            }
+                        }
+                    })
             }
 
             if (store.s.recent.isNotEmpty()) {
@@ -445,8 +468,10 @@ fun HomeScreen(store: Store, toast: (String) -> Unit, showUndo: (String, () -> U
 @Composable
 private fun DetectedCard(
     title: String, items: List<DetectedFood>,
-    onAdd: (DetectedFood) -> Unit, onAddAll: () -> Unit, onDismiss: () -> Unit
+    onAdd: (DetectedFood) -> Unit, onAddAll: () -> Unit, onDismiss: () -> Unit,
+    onRecheck: ((String) -> Unit)? = null
 ) {
+    var correction by remember { mutableStateOf("") }
     Card(colors = CardDefaults.cardColors(containerColor = Panel2), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp)) {
             Text(title, color = Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -469,6 +494,77 @@ private fun DetectedCard(
                 }
                 Text("AI/label estimates — review before trusting.", color = Mut, fontSize = 11.sp,
                     modifier = Modifier.padding(top = 6.dp))
+            }
+            if (onRecheck != null) {
+                Spacer(Modifier.height(12.dp))
+                Text("Wrong? Tell the AI what it is:", color = Mut, fontSize = 11.sp)
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = correction, onValueChange = { correction = it },
+                        placeholder = { Text("e.g. 2 aloo parathas with curd") },
+                        singleLine = true, colors = tfColors(), modifier = Modifier.weight(1f)
+                    )
+                    AccentButton("Re-check") { if (correction.isNotBlank()) onRecheck?.invoke(correction.trim()) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StepsCard(store: Store, toast: (String) -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var granted by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT < 29 ||
+                ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACTIVITY_RECOGNITION) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
+    LaunchedEffect(Unit) { if (!granted) perm.launch(Manifest.permission.ACTIVITY_RECOGNITION) }
+    if (granted) {
+        DisposableEffect(Unit) {
+            val sm = ctx.getSystemService(SensorManager::class.java)
+            val sensor = sm?.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
+            val listener = object : SensorEventListener {
+                override fun onSensorChanged(e: SensorEvent) { store.setStepsFromSensor(e.values[0].toInt()) }
+                override fun onAccuracyChanged(s: Sensor?, a: Int) {}
+            }
+            if (sensor != null) sm?.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_UI)
+            onDispose { sm?.unregisterListener(listener) }
+        }
+    }
+    val steps = store.day().steps
+    val goal = store.s.goals.stepGoal.coerceAtLeast(1)
+    var manual by remember { mutableStateOf("") }
+    SectionCard("Steps") {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween) {
+            Column {
+                Text("$steps", color = Txt, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                Text("of $goal steps", color = Mut, fontSize = 12.sp)
+            }
+            Text("${(steps * 100 / goal).coerceAtMost(100)}%", color = Accent, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Spacer(Modifier.height(10.dp))
+        Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(6.dp))) {
+            Canvas(Modifier.fillMaxSize()) {
+                drawRect(Panel2, size = size)
+                drawRect(Accent, size = Size(size.width * (steps.toFloat() / goal).coerceIn(0f, 1f), size.height))
+            }
+        }
+        if (!granted) {
+            Spacer(Modifier.height(10.dp))
+            Text("No step permission — enter manually:", color = Mut, fontSize = 11.sp)
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(manual, { manual = it }, placeholder = { Text("steps") }, singleLine = true,
+                    colors = tfColors(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.weight(1f))
+                AccentButton("Save") { manual.toIntOrNull()?.let { store.setStepsManual(it); manual = ""; toast("Steps saved") } }
             }
         }
     }
@@ -630,6 +726,7 @@ fun GoalsScreen(store: Store, toast: (String) -> Unit) {
     var c by remember { mutableStateOf(g.c.toString()) }
     var f by remember { mutableStateOf(g.f.toString()) }
     var w by remember { mutableStateOf(g.wGoal?.toString() ?: "") }
+    var stepGoal by remember { mutableStateOf(g.stepGoal.toString()) }
     var aiBase by remember { mutableStateOf(store.s.aiBase) }
     var key by remember { mutableStateOf(store.s.aiKey) }
     var model by remember { mutableStateOf(store.s.aiModel) }
@@ -646,10 +743,12 @@ fun GoalsScreen(store: Store, toast: (String) -> Unit) {
                 Column(Modifier.weight(1f)) { FieldLabel("Fat g"); FTF(f, KeyboardType.Number) { f = it } }
                 Column(Modifier.weight(1f)) { FieldLabel("Weight goal kg"); FTF(w, KeyboardType.Decimal) { w = it } }
             }
+            Spacer(Modifier.height(10.dp))
+            FieldLabel("Daily step goal"); FTF(stepGoal, KeyboardType.Number) { stepGoal = it }
             Spacer(Modifier.height(12.dp))
             AccentButton("Save goals") {
                 store.saveGoals(Goals(cal.toIntOrNull() ?: 2000, p.toIntOrNull() ?: 0,
-                    c.toIntOrNull() ?: 0, f.toIntOrNull() ?: 0, w.toDoubleOrNull()))
+                    c.toIntOrNull() ?: 0, f.toIntOrNull() ?: 0, w.toDoubleOrNull(), stepGoal.toIntOrNull() ?: 8000))
                 toast("Goals saved")
             }
         }

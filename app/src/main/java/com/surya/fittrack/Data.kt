@@ -25,7 +25,7 @@ data class Food(
 data class LogItem(val n: String, val cal: Int, val p: Int, val c: Int, val f: Int, val meal: String)
 
 @Serializable
-data class DayData(val log: MutableList<LogItem> = mutableListOf(), var water: Int = 0)
+data class DayData(val log: MutableList<LogItem> = mutableListOf(), var water: Int = 0, var steps: Int = 0)
 
 @Serializable
 data class WeightEntry(val d: String, var kg: Double)
@@ -36,7 +36,8 @@ data class Goals(
     var p: Int = 120,
     var c: Int = 220,
     var f: Int = 60,
-    var wGoal: Double? = null
+    var wGoal: Double? = null,
+    var stepGoal: Int = 8000
 )
 
 @Serializable
@@ -57,6 +58,8 @@ data class AppState(
     val routines: MutableList<Routine> = mutableListOf(),
     val recent: MutableList<Food> = mutableListOf(),
     var heightCm: Double? = null,
+    var stepBaseline: Int = -1,
+    var stepBaseDate: String = "",
     var reminderOn: Boolean = false,
     var reminderHour: Int = 20,
     var aiBase: String = "https://generativelanguage.googleapis.com/v1beta/openai",
@@ -198,7 +201,7 @@ class Store(private val ctx: Context) {
     }
 
     fun saveGoals(g: Goals) {
-        s.goals.cal = g.cal; s.goals.p = g.p; s.goals.c = g.c; s.goals.f = g.f; s.goals.wGoal = g.wGoal
+        s.goals.cal = g.cal; s.goals.p = g.p; s.goals.c = g.c; s.goals.f = g.f; s.goals.wGoal = g.wGoal; s.goals.stepGoal = g.stepGoal
         persist()
     }
 
@@ -216,6 +219,18 @@ class Store(private val ctx: Context) {
     }
 
     fun setHeight(cm: Double?) { s.heightCm = cm; persist() }
+
+    /** Hardware step counter is cumulative since boot; derive today's count from a per-day baseline. */
+    fun setStepsFromSensor(total: Int) {
+        val t = today()
+        if (s.stepBaseDate != t || s.stepBaseline < 0 || total < s.stepBaseline) {
+            s.stepBaseline = total; s.stepBaseDate = t
+        }
+        val todaySteps = (total - s.stepBaseline).coerceAtLeast(0)
+        if (todaySteps != day().steps) { day().steps = todaySteps; persist() }
+    }
+
+    fun setStepsManual(n: Int) { day().steps = n.coerceAtLeast(0); persist() }
 
     fun saveReminder(on: Boolean, hour: Int) { s.reminderOn = on; s.reminderHour = hour.coerceIn(0, 23); persist() }
 
