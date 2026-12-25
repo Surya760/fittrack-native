@@ -614,6 +614,13 @@ private fun PlanManager(store: Store, toast: (String) -> Unit, onStartDay: (Int)
     val pickPlan = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) handle { Net.extractRoutineFromImageUri(ctx, uri, store.s.aiBase, store.s.aiKey, store.s.aiModel) }
     }
+    Sec("Starter plans", TGreen, Accent) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            StarterPlans.all.forEach { (name, make) ->
+                Pill(name, false) { store.addRoutine(make()); toast("Loaded $name") }
+            }
+        }
+    }
     Sec("Build with AI", TViolet, Violet) {
         OutlinedTextField(req, { req = it }, placeholder = { Text("4-day push/pull/legs, gym") }, colors = tf(), minLines = 2, modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(10.dp))
@@ -626,11 +633,58 @@ private fun PlanManager(store: Store, toast: (String) -> Unit, onStartDay: (Int)
             else pickPlan.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         }
     }
+    BuildYourOwn(store, toast)
     Sec("My routines", Card) {
         if (store.s.routines.isEmpty()) Text("No routines yet.", color = Mut, fontSize = 13.sp)
         else store.s.routines.forEachIndexed { i, r ->
             if (i > 0) Spacer(Modifier.height(8.dp))
             RoutineCard(store, i, r, onStartDay)
+        }
+    }
+}
+
+@Composable
+private fun BuildYourOwn(store: Store, toast: (String) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var rotation by remember { mutableStateOf(false) }
+    var q by remember { mutableStateOf("") }
+    var muscle by remember { mutableStateOf("All") }
+    val picked = remember { mutableStateListOf<Exercise>() }
+    Sec("Build your own", Card) {
+        OutlinedTextField(name, { name = it }, placeholder = { Text("Routine name") }, singleLine = true, colors = tf(), modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Rotation (A/B/C…)", color = Txt, fontSize = 13.sp); Switch(rotation, { rotation = it })
+        }
+        Spacer(Modifier.height(8.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            ExerciseLib.muscles.forEach { m -> Pill(m, muscle == m) { muscle = m } }
+        }
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(q, { q = it }, placeholder = { Text("Search exercises") }, singleLine = true, colors = tf(), modifier = Modifier.fillMaxWidth())
+        ExerciseLib.search(q, muscle).take(14).forEach { e ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(e.name, color = Txt, fontSize = 13.sp)
+                    Text("${e.muscle} · ${e.equip}", color = Mut, fontSize = 11.sp)
+                }
+                GhostBtn("Add", Modifier.width(64.dp)) { picked.add(Exercise(e.name, 3, if (e.bodyweight) "10" else "8-10")); toast("Added ${e.name}") }
+            }
+        }
+        if (picked.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Text("In this routine:", color = Mut, fontSize = 11.sp)
+            picked.forEachIndexed { i, ex ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("• ${ex.name} · ${ex.sets}×${ex.reps}", color = Txt, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    Text("✕", color = Mut, fontSize = 14.sp, modifier = Modifier.padding(4.dp).clickable { picked.removeAt(i) })
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            FilledBtn("Save routine", Modifier.fillMaxWidth()) {
+                store.addRoutine(Routine(name.ifBlank { "My routine" }, mutableListOf(WorkoutDay("Day 1", picked.toMutableList())), rotation, 0))
+                name = ""; picked.clear(); rotation = false; toast("Routine saved")
+            }
         }
     }
 }

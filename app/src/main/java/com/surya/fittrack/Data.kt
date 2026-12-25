@@ -46,13 +46,29 @@ data class Goals(
 )
 
 @Serializable
-data class Exercise(val name: String, val sets: Int = 3, val reps: String = "10", val notes: String = "")
+data class Exercise(
+    val name: String, val sets: Int = 3, val reps: String = "10", val notes: String = "",
+    val type: String = "normal", // normal | warmup | drop | timed
+    val restSec: Int = 90
+)
 
 @Serializable
 data class WorkoutDay(val label: String, val exercises: MutableList<Exercise> = mutableListOf())
 
 @Serializable
-data class Routine(val name: String, val days: MutableList<WorkoutDay> = mutableListOf())
+data class Routine(
+    val name: String, val days: MutableList<WorkoutDay> = mutableListOf(),
+    var rotation: Boolean = false, var rotIdx: Int = 0
+)
+
+@Serializable
+data class SetLog(val w: Double = 0.0, val reps: Int = 0)
+
+@Serializable
+data class WorkoutLog(
+    val date: String, val routine: String, val day: String,
+    val entries: MutableMap<String, MutableList<SetLog>> = mutableMapOf()
+)
 
 @Serializable
 data class AppState(
@@ -62,6 +78,7 @@ data class AppState(
     val weights: MutableList<WeightEntry> = mutableListOf(),
     val routines: MutableList<Routine> = mutableListOf(),
     val recent: MutableList<Food> = mutableListOf(),
+    val workoutLogs: MutableList<WorkoutLog> = mutableListOf(),
     var heightCm: Double? = null,
     var bodyFat: Double? = null,
     var name: String = "",
@@ -310,6 +327,28 @@ class Store(private val ctx: Context) {
     fun removeCustom(index: Int) { if (index in s.custom.indices) { s.custom.removeAt(index); persist() } }
 
     fun addRoutine(r: Routine) { s.routines.add(0, r); persist() }
+
+    fun logSession(routine: String, day: String, entries: Map<String, List<SetLog>>) {
+        val m = entries.filterValues { it.isNotEmpty() }
+            .mapValues { it.value.toMutableList() }.toMutableMap()
+        if (m.isEmpty()) return
+        s.workoutLogs.add(0, WorkoutLog(today(), routine, day, m))
+        persist()
+    }
+
+    /** Most recent logged sets for an exercise (for pre-filling next time). */
+    fun lastSets(ex: String): List<SetLog>? =
+        s.workoutLogs.firstOrNull { it.entries.containsKey(ex) }?.entries?.get(ex)
+
+    private fun epley(set: SetLog) = set.w * (1 + set.reps / 30.0)
+
+    /** Best estimated 1RM ever logged for an exercise. */
+    fun est1rm(ex: String): Double? =
+        s.workoutLogs.flatMap { it.entries[ex] ?: emptyList() }.maxOfOrNull { epley(it) }
+
+    /** Heaviest single set ever logged for an exercise. */
+    fun prWeight(ex: String): Double? =
+        s.workoutLogs.flatMap { it.entries[ex] ?: emptyList() }.maxOfOrNull { it.w }
     fun removeRoutine(index: Int) { if (index in s.routines.indices) { s.routines.removeAt(index); persist() } }
     fun renameRoutine(i: Int, name: String) {
         if (i in s.routines.indices) { s.routines[i] = s.routines[i].copy(name = name.ifBlank { "Routine" }); persist() }
