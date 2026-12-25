@@ -8,13 +8,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.MonitorWeight
+import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.CenterAlignedTopAppBar
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -26,8 +23,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -38,19 +34,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.launch
 
-val Accent = Color(0xFF3DDC97)
-val Accent2 = Color(0xFF4AA8FF)
-val Warn = Color(0xFFFFB020)
-val Bad = Color(0xFFFF5C5C)
-val Bg = Color(0xFF0F1115)
-val Panel = Color(0xFF171A21)
-val Panel2 = Color(0xFF1E222B)
-val Line = Color(0xFF2A2F3A)
-val Mut = Color(0xFF9AA3B2)
-val Txt = Color(0xFFE8EAED)
+val Bg = Color(0xFFF3F5F9)
+val Card = Color(0xFFFFFFFF)
+val Soft = Color(0xFFEEF1F6)
+val Line = Color(0xFFE3E7EE)
+val Txt = Color(0xFF1A1C20)
+val Mut = Color(0xFF5C6470)
+val Accent = Color(0xFF1A8F5F)
+val Blue = Color(0xFF2F6FE0)
+val Amber = Color(0xFFB5730A)
+val Pink = Color(0xFFC43A66)
+val Violet = Color(0xFF6B40C4)
+val TBlue = Color(0xFFE8F0FE)
+val TGreen = Color(0xFFE7F6EC)
+val TAmber = Color(0xFFFFF3E0)
+val TPink = Color(0xFFFDE9EF)
+val TViolet = Color(0xFFEEE8FB)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -60,24 +61,17 @@ class MainActivity : ComponentActivity() {
             val appCtx = LocalContext.current.applicationContext
             val store = remember { Store(appCtx) }
             MaterialTheme(
-                colorScheme = darkColorScheme(
-                    primary = Accent,
-                    background = Bg,
-                    surface = Panel,
-                    onPrimary = Color(0xFF06251A),
-                    onBackground = Txt,
-                    onSurface = Txt
+                colorScheme = lightColorScheme(
+                    primary = Accent, background = Bg, surface = Card,
+                    onPrimary = Color.White, onBackground = Txt, onSurface = Txt
                 )
-            ) {
-                App(store)
-            }
+            ) { App(store) }
         }
     }
 }
 
 private data class Tab(val label: String, val icon: ImageVector)
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun App(store: Store) {
     var tab by remember { mutableIntStateOf(0) }
@@ -86,32 +80,21 @@ fun App(store: Store) {
     val toast: (String) -> Unit = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
     val showUndo: (String, () -> Unit) -> Unit = { msg, action ->
         scope.launch {
-            val res = snackbar.showSnackbar(msg, actionLabel = "Undo", duration = SnackbarDuration.Short)
-            if (res == SnackbarResult.ActionPerformed) action()
+            val r = snackbar.showSnackbar(msg, actionLabel = "Undo", duration = SnackbarDuration.Short)
+            if (r == SnackbarResult.ActionPerformed) action()
         }
     }
-
     val tabs = listOf(
         Tab("Home", Icons.Filled.Home),
         Tab("Workout", Icons.Filled.FitnessCenter),
-        Tab("Foods", Icons.Filled.Add),
-        Tab("Weight", Icons.Filled.MonitorWeight),
-        Tab("Goals", Icons.Filled.Settings)
+        Tab("Foods", Icons.Filled.Restaurant),
+        Tab("Settings", Icons.Filled.Settings)
     )
-
     Scaffold(
         containerColor = Bg,
         snackbarHost = { SnackbarHost(snackbar) },
-        topBar = {
-            CenterAlignedTopAppBar(
-                title = { Text(tabs[tab].label, fontWeight = FontWeight.Bold) },
-                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                    containerColor = Panel, titleContentColor = Txt
-                )
-            )
-        },
         bottomBar = {
-            NavigationBar(containerColor = Panel) {
+            NavigationBar(containerColor = Card) {
                 tabs.forEachIndexed { i, t ->
                     NavigationBarItem(
                         selected = tab == i,
@@ -119,11 +102,8 @@ fun App(store: Store) {
                         icon = { Icon(t.icon, contentDescription = t.label) },
                         label = { Text(t.label) },
                         colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = Accent,
-                            selectedTextColor = Accent,
-                            indicatorColor = Panel2,
-                            unselectedIconColor = Mut,
-                            unselectedTextColor = Mut
+                            selectedIconColor = Accent, selectedTextColor = Accent,
+                            indicatorColor = TGreen, unselectedIconColor = Mut, unselectedTextColor = Mut
                         )
                     )
                 }
@@ -134,9 +114,8 @@ fun App(store: Store) {
             when (tab) {
                 0 -> HomeScreen(store, toast, showUndo)
                 1 -> WorkoutScreen(store, toast)
-                2 -> FoodsScreen(store, toast)
-                3 -> WeightScreen(store, toast)
-                else -> GoalsScreen(store, toast)
+                2 -> FoodsScreen(store, toast, showUndo)
+                else -> SettingsScreen(store, toast)
             }
         }
     }

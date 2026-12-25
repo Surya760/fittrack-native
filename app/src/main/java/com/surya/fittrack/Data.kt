@@ -63,6 +63,10 @@ data class AppState(
     val routines: MutableList<Routine> = mutableListOf(),
     val recent: MutableList<Food> = mutableListOf(),
     var heightCm: Double? = null,
+    var bodyFat: Double? = null,
+    var name: String = "",
+    var email: String = "",
+    var mobile: String = "",
     var stepBaseline: Int = -1,
     var stepBaseDate: String = "",
     var reminderOn: Boolean = false,
@@ -344,6 +348,12 @@ class Store(private val ctx: Context) {
     }
 
     fun setHeight(cm: Double?) { s.heightCm = cm; persist() }
+    fun setBodyFat(pct: Double?) { s.bodyFat = pct; persist() }
+    fun saveProfile(name: String, email: String, mobile: String) {
+        s.name = name; s.email = email; s.mobile = mobile; persist()
+    }
+
+    fun wipe() { s = AppState(); persist() }
 
     /** Hardware step counter is cumulative since boot; derive today's count from a per-day baseline. */
     fun setStepsFromSensor(total: Int) {
