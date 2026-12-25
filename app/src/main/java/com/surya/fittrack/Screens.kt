@@ -570,6 +570,26 @@ fun WorkoutScreen(store: Store, toast: (String) -> Unit) {
                 }
             }
 
+            run {
+                val cutoff = LocalDate.now().minusDays(30).toString()
+                val vol = linkedMapOf<String, Double>()
+                store.s.workoutLogs.filter { it.date >= cutoff }.forEach { log ->
+                    log.entries.forEach { (ex, sets) ->
+                        val m = ExerciseLib.muscleOf(ex) ?: "Other"
+                        vol[m] = (vol[m] ?: 0.0) + sets.sumOf { if (it.w > 0) it.w * it.reps else it.reps.toDouble() }
+                    }
+                }
+                if (vol.isNotEmpty()) {
+                    val mx = vol.values.maxOrNull() ?: 1.0
+                    Sec("Muscle volume · 30 days", Card) {
+                        vol.entries.sortedByDescending { it.value }.forEach { (m, v) ->
+                            Text(m, color = Txt, fontSize = 12.sp)
+                            Spacer(Modifier.height(3.dp)); Bar((v / mx).toFloat(), Accent); Spacer(Modifier.height(8.dp))
+                        }
+                    }
+                }
+            }
+
             if (showPlan) PlanManager(store, toast) { di -> session = 0 to di }
             Spacer(Modifier.height(72.dp))
         }
@@ -661,12 +681,26 @@ private fun BuildYourOwn(store: Store, toast: (String) -> Unit) {
     var rotation by remember { mutableStateOf(false) }
     var q by remember { mutableStateOf("") }
     var muscle by remember { mutableStateOf("All") }
+    var addType by remember { mutableStateOf("normal") }
+    var addRest by remember { mutableStateOf("90") }
     val picked = remember { mutableStateListOf<Exercise>() }
     Sec("Build your own", Card) {
         OutlinedTextField(name, { name = it }, placeholder = { Text("Routine name") }, singleLine = true, colors = tf(), modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("Rotation (A/B/C…)", color = Txt, fontSize = 13.sp); Switch(rotation, { rotation = it })
+        }
+        Spacer(Modifier.height(8.dp))
+        Text("Set type for added exercises", color = Mut, fontSize = 11.sp)
+        Spacer(Modifier.height(6.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("normal", "warmup", "drop", "timed").forEach { t -> Pill(t.replaceFirstChar { it.uppercase() }, addType == t) { addType = t } }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Rest (s)", color = Mut, fontSize = 12.sp)
+            OutlinedTextField(addRest, { addRest = it }, singleLine = true, colors = tf(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.width(100.dp))
         }
         Spacer(Modifier.height(8.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -680,7 +714,12 @@ private fun BuildYourOwn(store: Store, toast: (String) -> Unit) {
                     Text(e.name, color = Txt, fontSize = 13.sp)
                     Text("${e.muscle} · ${e.equip}", color = Mut, fontSize = 11.sp)
                 }
-                GhostBtn("Add", Modifier.width(64.dp)) { picked.add(Exercise(e.name, 3, if (e.bodyweight) "10" else "8-10")); toast("Added ${e.name}") }
+                GhostBtn("Add", Modifier.width(64.dp)) {
+                    val reps = if (addType == "timed") "30s" else if (e.bodyweight) "10" else "8-10"
+                    val sets = if (addType == "timed") 1 else 3
+                    picked.add(Exercise(e.name, sets, reps, type = addType, restSec = addRest.toIntOrNull() ?: 90))
+                    toast("Added ${e.name}")
+                }
             }
         }
         if (picked.isNotEmpty()) {
@@ -688,7 +727,7 @@ private fun BuildYourOwn(store: Store, toast: (String) -> Unit) {
             Text("In this routine:", color = Mut, fontSize = 11.sp)
             picked.forEachIndexed { i, ex ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("• ${ex.name} · ${ex.sets}×${ex.reps}", color = Txt, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    Text("• ${ex.name} · ${ex.sets}×${ex.reps}" + if (ex.type != "normal") " · ${ex.type}" else "", color = Txt, fontSize = 12.sp, modifier = Modifier.weight(1f))
                     Text("✕", color = Mut, fontSize = 14.sp, modifier = Modifier.padding(4.dp).clickable { picked.removeAt(i) })
                 }
             }
@@ -722,6 +761,20 @@ private fun RoutineCard(store: Store, i: Int, r: Routine, onStartDay: (Int) -> U
 }
 
 private fun fmt(d: Double) = if (d % 1.0 == 0.0) d.toInt().toString() else d.toString()
+
+/** Double-progression style next-session target from last logged sets. */
+private fun progressionTarget(store: Store, ex: Exercise): String? {
+    val last = store.lastSets(ex.name) ?: return null
+    if (ex.type == "timed") { val t = last.maxOfOrNull { it.reps } ?: return null; return "Target: ${t + 5}s" }
+    val top = last.maxWithOrNull(compareBy({ it.w }, { it.reps })) ?: return null
+    val nums = Regex("\\d+").findAll(ex.reps).map { it.value.toInt() }.toList()
+    val lo = nums.firstOrNull() ?: 8; val hi = nums.lastOrNull() ?: lo
+    return when {
+        top.w <= 0 -> "Target: ${top.reps + 1} reps"
+        top.reps >= hi -> "Target: ${fmt(top.w + 2.5)} kg × $lo"
+        else -> "Target: ${fmt(top.w)} kg × ${top.reps + 1}"
+    }
+}
 
 @Composable
 private fun SessionView(store: Store, ri: Int, di: Int, toast: (String) -> Unit, onFinish: () -> Unit) {
@@ -788,16 +841,23 @@ private fun SessionView(store: Store, ri: Int, di: Int, toast: (String) -> Unit,
         day.exercises.forEachIndexed { ei, ex ->
             Sec("${ex.name} · ${ex.sets}×${ex.reps}", Card) {
                 val e1 = store.est1rm(ex.name)
+                if (ex.type != "normal") Text(ex.type.replaceFirstChar { it.uppercase() } + " · rest ${ex.restSec}s", color = Mut, fontSize = 11.sp)
                 if (e1 != null) Text("Best ~1RM ${fmt((e1 * 10).toInt() / 10.0)} kg", color = Mut, fontSize = 11.sp)
+                progressionTarget(store, ex)?.let { Text(it, color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Medium) }
                 for (si in 0 until ex.sets) {
                     val k = "$ei-$si"
                     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Set ${si + 1}", color = Mut, fontSize = 12.sp, modifier = Modifier.width(44.dp))
-                        OutlinedTextField(wMap[k] ?: "", { wMap[k] = it }, placeholder = { Text("kg") }, singleLine = true,
-                            colors = tf(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
-                        OutlinedTextField(rMap[k] ?: "", { rMap[k] = it }, placeholder = { Text("reps") }, singleLine = true,
-                            colors = tf(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+                        if (ex.type == "timed") {
+                            OutlinedTextField(rMap[k] ?: "", { rMap[k] = it }, placeholder = { Text("seconds") }, singleLine = true,
+                                colors = tf(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+                        } else {
+                            OutlinedTextField(wMap[k] ?: "", { wMap[k] = it }, placeholder = { Text("kg") }, singleLine = true,
+                                colors = tf(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
+                            OutlinedTextField(rMap[k] ?: "", { rMap[k] = it }, placeholder = { Text("reps") }, singleLine = true,
+                                colors = tf(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+                        }
                     }
                 }
             }

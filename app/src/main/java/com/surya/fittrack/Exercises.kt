@@ -90,6 +90,8 @@ object ExerciseLib {
 
     val muscles = listOf("All", "Chest", "Back", "Shoulders", "Biceps", "Triceps", "Legs", "Glutes", "Calves", "Core", "Forearms", "Cardio")
 
+    fun muscleOf(name: String): String? = all.firstOrNull { it.name == name }?.muscle
+
     fun search(query: String, muscle: String): List<ExDef> {
         val q = query.trim().lowercase()
         return all.filter { (muscle == "All" || it.muscle == muscle) && (q.isEmpty() || it.name.lowercase().contains(q)) }
