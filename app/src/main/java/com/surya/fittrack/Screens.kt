@@ -406,9 +406,14 @@ fun HomeScreen(store: Store, toast: (String) -> Unit, showUndo: (String, () -> U
                 hits.forEach { f ->
                     Row(
                         Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(f.n, color = Txt, fontSize = 13.sp)
+                        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                            VegDot(f.veg)
+                            Spacer(Modifier.width(8.dp))
+                            Text(f.n, color = Txt, fontSize = 13.sp)
+                        }
                         OutlineButton("Add") { store.addFood(f); searchText = ""; toast("${f.n} added") }
                     }
                 }
@@ -1072,6 +1077,12 @@ private fun AddExerciseRow(store: Store, i: Int, d: Int) {
             }
         }
     }
+}
+
+@Composable
+private fun VegDot(veg: String) {
+    val c = when (veg) { "nonveg" -> Bad; "egg" -> Warn; else -> Accent }
+    Box(Modifier.size(10.dp).clip(RoundedCornerShape(2.dp)).background(c))
 }
 
 @Composable
