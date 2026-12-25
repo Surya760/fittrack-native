@@ -79,6 +79,7 @@ import kotlin.math.min
 
 /* ---------------- shared helpers ---------------- */
 
+@Composable
 private fun tf() = OutlinedTextFieldDefaults.colors(
     focusedTextColor = Txt, unfocusedTextColor = Txt,
     focusedContainerColor = Card, unfocusedContainerColor = Card,
