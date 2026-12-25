@@ -525,16 +525,15 @@ private fun StepsCard(store: Store, toast: (String) -> Unit) {
     fun syncHealth() {
         scope.launch {
             try {
-                val (steps, kcal) = Health.readToday(ctx)
-                store.syncHealth(steps, kcal)
-                toast("Synced: $steps steps, $kcal kcal")
+                store.syncHealth(Health.readToday(ctx))
+                toast("Synced from Health Connect")
             } catch (e: Exception) { toast("Sync failed: ${e.message}") }
         }
     }
     val hcPerm = rememberLauncherForActivityResult(
         androidx.health.connect.client.PermissionController.createRequestPermissionResultContract()
     ) { grantedPerms ->
-        if (grantedPerms.containsAll(Health.permissions)) syncHealth()
+        if (grantedPerms.isNotEmpty()) { Health.scheduleSync(ctx); syncHealth() }
         else toast("Health Connect permission not granted")
     }
     var granted by remember {
@@ -581,6 +580,17 @@ private fun StepsCard(store: Store, toast: (String) -> Unit) {
                 drawRect(Panel2, size = size)
                 drawRect(Accent, size = Size(size.width * (steps.toFloat() / goal).coerceIn(0f, 1f), size.height))
             }
+        }
+        val hr = store.day().restHr
+        val sleepMin = store.day().sleepMin
+        if (hr > 0 || sleepMin > 0) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                (if (hr > 0) "❤ $hr bpm avg" else "") +
+                    (if (hr > 0 && sleepMin > 0) "   ·   " else "") +
+                    (if (sleepMin > 0) "😴 ${sleepMin / 60}h ${sleepMin % 60}m" else ""),
+                color = Mut, fontSize = 13.sp
+            )
         }
         if (!granted) {
             Spacer(Modifier.height(10.dp))
