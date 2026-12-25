@@ -521,6 +521,22 @@ private fun DetectedCard(
 @Composable
 private fun StepsCard(store: Store, toast: (String) -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    fun syncHealth() {
+        scope.launch {
+            try {
+                val (steps, kcal) = Health.readToday(ctx)
+                store.syncHealth(steps, kcal)
+                toast("Synced: $steps steps, $kcal kcal")
+            } catch (e: Exception) { toast("Sync failed: ${e.message}") }
+        }
+    }
+    val hcPerm = rememberLauncherForActivityResult(
+        androidx.health.connect.client.PermissionController.createRequestPermissionResultContract()
+    ) { grantedPerms ->
+        if (grantedPerms.containsAll(Health.permissions)) syncHealth()
+        else toast("Health Connect permission not granted")
+    }
     var granted by remember {
         mutableStateOf(
             Build.VERSION.SDK_INT < 29 ||
@@ -544,14 +560,20 @@ private fun StepsCard(store: Store, toast: (String) -> Unit) {
     val steps = store.day().steps
     val goal = store.s.goals.stepGoal.coerceAtLeast(1)
     var manual by remember { mutableStateOf("") }
+    val burned = store.day().burned
     SectionCard("Steps") {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween) {
             Column {
                 Text("$steps", color = Txt, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                Text("of $goal steps", color = Mut, fontSize = 12.sp)
+                Text("of $goal steps" + if (burned > 0) "  ·  $burned kcal burned" else "", color = Mut, fontSize = 12.sp)
             }
             Text("${(steps * 100 / goal).coerceAtMost(100)}%", color = Accent, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Spacer(Modifier.height(10.dp))
+        OutlineButton("⌚ Sync watch (Fitbit / Samsung)", Modifier.fillMaxWidth()) {
+            if (Health.available(ctx)) hcPerm.launch(Health.permissions)
+            else toast("Health Connect isn't available on this device")
         }
         Spacer(Modifier.height(10.dp))
         Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(6.dp))) {

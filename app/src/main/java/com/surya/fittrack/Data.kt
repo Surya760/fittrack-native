@@ -26,7 +26,7 @@ data class Food(
 data class LogItem(val n: String, val cal: Int, val p: Int, val c: Int, val f: Int, val meal: String)
 
 @Serializable
-data class DayData(val log: MutableList<LogItem> = mutableListOf(), var water: Int = 0, var steps: Int = 0)
+data class DayData(val log: MutableList<LogItem> = mutableListOf(), var water: Int = 0, var steps: Int = 0, var burned: Int = 0)
 
 @Serializable
 data class WeightEntry(val d: String, var kg: Double)
@@ -352,6 +352,13 @@ class Store(private val ctx: Context) {
     }
 
     fun setStepsManual(n: Int) { day().steps = n.coerceAtLeast(0); persist() }
+
+    fun syncHealth(steps: Int, burned: Int) {
+        val d = day()
+        if (steps > 0) d.steps = steps
+        d.burned = burned
+        persist()
+    }
 
     fun saveReminder(on: Boolean, hour: Int) { s.reminderOn = on; s.reminderHour = hour.coerceIn(0, 23); persist() }
 
